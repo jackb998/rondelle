@@ -267,7 +267,7 @@ fr:{m_conv:"Convertir (⇧)", m_tools:"Outils (⌥⇧)", m_share:"Partager (⌃�
 const LAB = {compress:["Compress","Comprimi","Compresser"],half:["50%","50%","50 %"],rotate:["Rotate","Ruota","Pivoter"],mirror:["Mirror","Specchia","Miroir"],ocr:["OCR","OCR","OCR"],edit:["Edit","Modifica","Modifier"],
  merge:["Merge","Unisci","Fusionner"],split:["Split","Dividi","Diviser"],password:["Password","Password","Mot de passe"],watermark:["Watermark","Filigrana","Filigrane"],
  trim:["Trim","Taglia","Couper"],p1080:["1080p","1080p","1080p"],p720:["720p","720p","720p"],speed2:["2× speed","Velocità 2×","Vitesse 2×"],mute:["Mute","Muto","Muet"],audioonly:["Audio only","Solo audio","Audio seul"],
- normalize:["Normalize","Normalizza","Normaliser"],mono:["Mono","Mono","Mono"],channels:["Channels","Canali","Canaux"],bleep:["Bleep","Bleep","Bip"],nometa:["No metadata","Senza metadati","Sans méta"],zip:["ZIP","ZIP","ZIP"],translate:["Translate","Traduci","Traduire"],
+ normalize:["Normalize","Normalizza","Normaliser"],mono:["Mono","Mono","Mono"],channels:["Channels","Canali","Canaux"],bleep:["Bleep","Bleep","Bip"],visualizer:["Visualizer","Visualizzatore","Visualiseur"],nometa:["No metadata","Senza metadati","Sans méta"],zip:["ZIP","ZIP","ZIP"],translate:["Translate","Traduci","Traduire"],
  extract:["Extract","Estrai","Extraire"],unlockx:["Unlock","Sblocca","Débloquer"],zipprot:["Protected ZIP","ZIP protetto","ZIP protégé"],
  airdrop:["AirDrop","AirDrop","AirDrop"],messages:["Messages","Messaggi","Messages"],mail:["Mail","Mail","Mail"],telegram:["Telegram","Telegram","Telegram"],whatsapp:["WhatsApp","WhatsApp","WhatsApp"],copy:["Copy","Copia","Copier"]};
 const C = {
@@ -287,7 +287,7 @@ fr:{ct_h:"Signalez un problème ou partagez une idée", ct_l:"Un problème, une 
  ct_bad:"Vérifiez le message (il ne peut pas être vide) et l’adresse e-mail.", ct_busy:"Trop de messages en ce moment. Réessayez plus tard.", ct_err:"Ça n’est pas parti. Réessayez, ou ouvrez un ticket sur GitHub.", ct_cap:"Cochez la case « I’m not a robot », attendez la fin de la vérification, puis appuyez de nouveau sur Envoyer.",
  ct_gh:"Vous préférez GitHub ? <a href='https://github.com/jackb998/rondelle/issues' rel='noopener'>Ouvrez un ticket</a>. Les tickets sont publics, donc d’autres voient aussi la réponse. Vous pouvez quand même utiliser le formulaire ci-dessous."}};
 const TOOLS = {img:["compress","half","rotate","mirror","ocr","edit"],pdf:["compress","merge","split","ocr","password","watermark"],vid:["trim","p1080","p720","speed2","mute","bleep","audioonly"],
- aud:["trim","normalize","mono","channels","bleep","compress","nometa","zip"],doc:["translate","zip"],xls:["zip"],pres:["nometa","zip"],sub:["translate","zip"],arc:["extract","unlockx","zipprot"]};
+ aud:["trim","normalize","mono","channels","bleep","visualizer","compress","nometa","zip"],doc:["translate","zip"],xls:["zip"],pres:["nometa","zip"],sub:["translate","zip"],arc:["extract","unlockx","zipprot"]};
 const SHARE = ["airdrop","messages","mail","telegram","whatsapp","copy"];
 const KIND = {heic:"img",jpg:"img",png:"img",webp:"img",tiff:"img",gif:"img",bmp:"img",ico:"img",icns:"img",pdf:"pdf",mp4:"vid",mov:"vid",m4v:"vid",m4a:"aud",wav:"aud",aiff:"aud",flac:"aud",mp3:"aud",
  docx:"doc",rtf:"doc",odt:"doc",html:"doc",txt:"doc",pages:"doc",pptx:"pres",xlsx:"xls",ods:"xls",csv:"xls",tsv:"xls",srt:"sub",vtt:"sub",zip:"arc"};
