@@ -286,9 +286,9 @@ fr:{ct_h:"Signalez un problème ou partagez une idée", ct_l:"Un problème, une 
  ct_note:"Rien n’est envoyé tant que vous n’appuyez pas sur Envoyer. Le formulaire passe par formdall.de, qui conserve les messages 14 jours. Si vous ajoutez un e-mail, vous recevez une confirmation automatique. Rien n’est conservé dans votre navigateur.", ct_ok:"Envoyé. Merci !", ct_wait:"Envoi en cours…",
  ct_bad:"Vérifiez le message (il ne peut pas être vide) et l’adresse e-mail.", ct_busy:"Trop de messages en ce moment. Réessayez plus tard.", ct_err:"Ça n’est pas parti. Réessayez, ou ouvrez un ticket sur GitHub.", ct_cap:"Cochez la case « I’m not a robot », attendez la fin de la vérification, puis appuyez de nouveau sur Envoyer.",
  ct_gh:"Vous préférez GitHub ? <a href='https://github.com/jackb998/rondelle/issues' rel='noopener'>Ouvrez un ticket</a>. Les tickets sont publics, donc d’autres voient aussi la réponse. Vous pouvez quand même utiliser le formulaire ci-dessous."}};
-const TOOLS = {img:["compress","half","rotate","mirror","ocr","edit","float"],pdf:["compress","merge","split","ocr","password","watermark","float"],vid:["trim","p1080","p720","speed2","mute","bleep","audioonly","float"],
- aud:["trim","normalize","channels","bleep","visualizer","compress","nometa","float","zip"],doc:["translate","float","zip"],xls:["float","zip"],pres:["nometa","float","zip"],sub:["translate","float","zip"],arc:["extract","unlockx","float","zipprot"]};
-const SHARE = ["airdrop","messages","mail","telegram","whatsapp","copy"];
+const TOOLS = {img:["compress","half","rotate","mirror","ocr","edit"],pdf:["compress","merge","split","ocr","password","watermark"],vid:["trim","p1080","p720","speed2","mute","bleep","audioonly"],
+ aud:["trim","normalize","channels","bleep","visualizer","compress","nometa","zip"],doc:["translate","zip"],xls:["zip"],pres:["nometa","zip"],sub:["translate","zip"],arc:["extract","unlockx","zipprot"]};
+const SHARE = ["airdrop","messages","mail","telegram","whatsapp","float","copy"];
 const KIND = {heic:"img",jpg:"img",png:"img",webp:"img",tiff:"img",gif:"img",bmp:"img",ico:"img",icns:"img",pdf:"pdf",mp4:"vid",mov:"vid",m4v:"vid",m4a:"aud",wav:"aud",aiff:"aud",flac:"aud",mp3:"aud",
  docx:"doc",rtf:"doc",odt:"doc",html:"doc",txt:"doc",pages:"doc",pptx:"pres",xlsx:"xls",ods:"xls",csv:"xls",tsv:"xls",srt:"sub",vtt:"sub",zip:"arc"};
 /* missing keys fall back to English */
@@ -428,8 +428,8 @@ function finish(el,it){
   $("wh").style.display="none"; $("ghost").style.display="none"; el.classList.remove("drag"); setSel(-1);
   if(!it){ $("toast").style.opacity=0; return; }
   const base=name.replace(/\.[^.]+$/,""), ext=name.split(".").pop();
+  if(it.k==="float") return say(it.l+": "+name);   // pinned on the screen, nothing is sent
   if(mode==="share") return say(t("sent")+" "+it.l);
-  if(it.k==="float") return say(it.l+": "+name);   // a floating preview window, nothing is written
   let nn; if(mode==="conv"&&it.k!=="extract") nn=base+"."+it.k; else if(it.k==="extract") nn=base+" (folder)"; else nn=base+" ("+it.l+")."+ext;
   if(!nn.includes("(folder)")&&!KIND[nn.split(".").pop().toLowerCase()]&&mode==="conv") nn=nn; 
   say(t("done")+" "+nn);
