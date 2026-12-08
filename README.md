@@ -12,6 +12,9 @@
 A menu bar utility for macOS that turns a file drag into a conversion. While dragging from Finder, press **⇧ Shift**
 to bring up the wheel with the formats for that kind of file, then release on one. The new file lands in the same folder.
 
+**349 conversions** between file types: images (camera RAW included), PDF, documents, spreadsheets, presentations,
+video, audio and subtitles; archives are extracted.
+
 Conversions run locally and nothing is uploaded: the part of the app that reads your files has no network access. The only
 connections are a once-a-day [update check](#updates), which you can turn off, and the contact form in Settings, only when
 you press Send. Translation uses Apple's service, which according to Apple works on the device.
@@ -66,7 +69,7 @@ app onto Applications, replacing the old one. Your settings stay.
 |---|---|
 | ⇧ Shift + drag | **Convert**: output formats for that kind of file |
 | ⌥ Option + ⇧ Shift + drag | **Tools**: compress, resize, merge, split, … |
-| ⌃ Control + ⇧ Shift + drag | **Share**: AirDrop, Messages, Mail (your default mail app), Telegram, WhatsApp, Terminal, any app you add |
+| ⌃ Control + ⇧ Shift + drag | **Share**: AirDrop, Messages, Mail (your default mail app), Telegram, WhatsApp, Terminal, **Float** (files pinned on the screen), any app you add |
 | Drop in the centre | Cancel |
 | Finder → right-click → Services → *Rondelle: Converti… / Strumenti…* | The same wheels, used with **clicks** instead of a drop (Esc or a click in the centre cancels) |
 | Finder → right-click → Services → *Rondelle: Comprimi* | Compresses the selection directly |
@@ -87,23 +90,29 @@ Labels that don't fit their segment are shrunk or shortened with "…"; hovering
 highlighted pill and in the centre of the wheel.
 
 A multiple selection works too: release it on one action and every file is processed. Progress appears in a small
-window, then Finder opens on the results.
+card, then Finder opens on the results. The card can be dragged anywhere (the next ones appear there too) and shrunk to
+a small pill with the yellow button in its top-left corner; a click on the pill brings it back. While another app is in use it no longer
+floats above it, and it comes back to the front with the result. Once the job is done, a click on the card (or on
+**Show in Finder**) selects the new files in Finder without opening them, the icon can be dragged into any app or folder,
+and the small x in its top-left corner closes it; the last conversion can still be undone from the menu bar.
 
 ## What it can do
 
 | File type | Convert (⇧) | Tools (⌥⇧) |
 |---|---|---|
-| Images (JPG, PNG, HEIC, TIFF, GIF, BMP, WebP, AVIF, SVG…) and **camera RAW** (DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2…; tools save RAW as JPG) | JPG, PNG, HEIC, **WebP**, TIFF, GIF, BMP, PDF, **PPTX** (one slide per image), **ICNS, ICO** | Compress, target file size, 50%, custom pixel sizes, **rotate** (90° right or left, 180°, mirror horizontally or vertically), remove background, **text (OCR)**, **copy text** to the clipboard, read QR codes, read or strip metadata, **Edit** (adjust light/colour/detail, crop, draw, arrows, text, cover), **Layout** (2+ photos), PDF, ZIP, protected ZIP |
-| PDF | PNG, JPG (one per page), TXT (OCR when the PDF is a scan), DOCX, RTF, **PPTX** (one slide per page) | Compress, strong compress, target file size, **Merge** (2+ PDFs) / **Organize** (1 PDF), split, **OCR** (searchable PDF), read or strip metadata, **password** / **unlock**, page numbers, watermark, **rotate**, **redact** (really removes what it covers), **translate**, ZIP |
+| Images (JPG, PNG, HEIC, TIFF, GIF, BMP, WebP, AVIF, SVG, ICO, ICNS…) and **camera RAW** (DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2…; tools save RAW as JPG) | JPG, PNG, HEIC, **WebP**, TIFF, GIF, BMP, PDF, **PPTX** (one slide per image), **ICNS, ICO**, **MP4** (from an animated GIF: its own frame timing, up to 2048 × 2048 px and 3,000 frames) | Compress, strong compress (lower quality), target file size, 50%, custom pixel sizes, **rotate** (90° right or left, 180°, mirror horizontally or vertically), remove background, **text (OCR)**, **copy text** to the clipboard, read QR codes, read or strip metadata, **Edit** (adjust light/colour/detail, crop, draw, arrows, text, cover), **Layout** (2+ photos), PDF, ZIP, protected ZIP |
+| PDF | PNG, JPG (one per page), TXT (OCR when the PDF is a scan), DOCX, RTF, **Pages** (with or without formatting, text only; needs Pages installed), **PPTX** (one slide per page) | Compress, strong compress, target file size, **Merge** (2+ PDFs) / **Organize** (1 PDF, also into **several PDFs** with the pages picked by hand), split, **extract pages** (one PDF with the pages typed, `1-3, 7`, or without them, `except 2, 5`), **split into parts** (several PDFs: `2` equal parts, `every 4` pages, or `1-3; 4-10`), **OCR** (searchable PDF), read or strip metadata, **password** / **unlock**, page numbers, watermark, **rotate**, **redact** (really removes what it covers), **translate**, ZIP |
 | PDFs and images together | PDF (merge window) | Merge, ZIP |
-| Video (MP4, MOV, M4V…) | MP4, MOV, M4V, GIF, M4A | **Trim**, 1080p, 720p, **target file size**, HEVC, 2× / 0.5× speed, join, snapshot, mute, audio only, read or strip metadata, **subtitles from speech** (macOS 26+), ZIP |
-| Audio (M4A, WAV, AIFF, FLAC, MP3…) | M4A, WAV, AIFF, FLAC, **MP3** | **Trim**, normalize, mono, compress, read or strip metadata, **subtitles from speech** (macOS 26+), ZIP |
-| Documents (DOCX, DOC, RTF, ODT, HTML, TXT, MD, **Pages**) | PDF, DOCX, RTF, ODT, HTML, TXT, **Pages** (only with Pages installed; not from a Pages file) | **Translate**, read metadata (and strip them from DOCX¹), ZIP |
+| Video (MP4, MOV, M4V, **3GP**, **TS, MTS, M2TS**, **AVI**…) | MP4, MOV, M4V, **3GP** (H.264 + AAC, for old phones), **ProRes** (422 in a MOV, for editing), GIF, M4A | **Trim**, 1080p, 720p, **target file size**, HEVC, strong compress (540p), 2× / 0.5× speed, join, snapshot, mute, **bleep** (the sound only, pictures untouched), audio only, read or strip metadata, **subtitles from speech** (macOS 26+), ZIP |
+| Audio (M4A, WAV, AIFF, FLAC, MP3…) | M4A, WAV, AIFF, FLAC, **MP3** | **Trim**, normalize, **channels** (one wheel entry: mono in one click, or **Mono/Stereo +** with the volume of each side, heard before saving), **bleep** (chosen parts covered by a 1 kHz beep or silence, by hand or from the words found in the file), **visualizer** (an MP4 that moves with the sound: waveform, bars, mirror, line, circle, rings, oscilloscope, spectrogram or particles; landscape 16:9, square or portrait 9:16; colour, black, white or blurred-cover background, the cover art in the video; the whole track or 15, 30 or 60 s from the preview's point; H.264 + AAC), compress, strong compress (AAC at 64 kbit/s), read or strip metadata, **subtitles from speech** (macOS 26+), ZIP |
+| Documents (DOCX, DOC, RTF, ODT, HTML, TXT, MD, **Pages**) | PDF, DOCX, RTF, ODT, HTML, TXT, **Pages** (only with Pages installed; not from a Pages file) | Read metadata (and strip them from DOCX¹; a Pages file shows the file's own values), ZIP, **translate** |
 | **Spreadsheets** (XLSX, ODS, CSV, TSV, **Numbers**) | XLSX, ODS, CSV, TSV, HTML, PDF, **Numbers** (only with Numbers installed; not from a Numbers file) | Read metadata (and strip them from XLSX¹), ZIP |
-| **Presentations** (PPTX, **Keynote**) | PDF, PNG, JPG (one per slide), TXT (slides and speaker notes), **Keynote** (from PPTX, only with Keynote installed), **PPTX** (from Keynote: a picture per slide) | Read metadata (and strip them from PPTX¹), ZIP |
+| **Presentations** (PPTX, **Keynote**) | PDF, PNG, JPG (one per slide), TXT (slides and speaker notes), **Keynote** (from PPTX, only with Keynote installed), **PPTX** (from Keynote: a picture per slide) | Read metadata (and strip them from PPTX¹; a Keynote file shows the file's own values), ZIP |
 | Subtitles (SRT, VTT) | SRT, VTT, TXT | **Translate**, read metadata, ZIP |
 | Archives (ZIP, TAR, GZ, TGZ, BZ2, XZ, RAR, 7Z) | Extract | Extract (**Unlock and extract** for password-protected ZIPs: the password is asked once), read metadata, protected ZIP |
 | Folders and other files | ZIP, TAR.GZ | Read metadata, ZIP |
+
+The Tools wheel starts the same way for every kind of file: from 12 o'clock clockwise, **Metadata** first, then **ZIP** (protected ZIP for archives); the tools of that kind of file follow. An order chosen in Settings → Wheel still wins.
 
 ¹ «Remove» on DOCX, XLSX and PPTX takes out author, last editor, company, manager, dates, custom properties, the thumbnail, Word's list of people, names and initials in comments and tracked changes (they become «Autore»), Excel's and PowerPoint's lists of people, Excel's folder of the last save, custom data (`customXml`: fields bound to it keep their text but lose the link), local paths in links, and EXIF, GPS, IPTC and XMP of the embedded photos (written again by the same code as «Remove» on an image). It leaves what belongs to the document: the text and dates of comments and tracked changes. Rondelle says so when a file has them, and when it removed custom data.
 
@@ -117,7 +126,7 @@ hides the file names inside; passwords under 12 characters ask for confirmation,
 7-Zip (also on Windows), not with the Finder or Archive Utility. ZIP and TAR.GZ leave out extended attributes (download
 origin, quarantine, tags) and the name of the source folder. Spreadsheets keep values only (formulas give their last result, no styles or charts);
 old XLS files aren't supported. **Pages** files are read and written by Rondelle itself, with no permission to control other apps. Reading (*.pages* → PDF, DOCX, RTF, ODT, HTML, TXT, and Translate) takes the body text with its sizes, bold, italic, bullets and numbers, and
-only counts the text and styles toward the size limit, not the pictures. Left out: tables, pictures, text boxes, headers and footers, and files of Pages '09 and earlier. Writing (DOCX, RTF, TXT… → *.pages*) fills the empty
+only counts the text and styles toward the size limit, not the pictures. Left out: tables, pictures, text boxes, headers and footers, and files of Pages '09 and earlier. Writing (DOCX, RTF, TXT… and PDFs with text → *.pages*; a scanned PDF has no text to take) fills the empty
 document that the installed Pages ships, read from the app each time and never copied into Rondelle: without Pages the entry isn't offered. It keeps text, titles and headings, bold, italic, and one level of bullets and numbers (no tables, pictures or nested lists).
 **Numbers** and **Keynote** files are read and written by Rondelle itself too, with no permission to control other apps. A *.numbers* file converts to XLSX, ODS, CSV, TSV, HTML and PDF: every table is read as values only (text, numbers, dates, durations, booleans; formulas give their last result), a sheet with several tables gives one sheet per table. Left out: styles, formats, charts, merged cells and pictures. A *.key* file converts to PDF, PNG, JPG, TXT and PPTX: the slides in order (skipped ones left out) with the text of every text box and placeholder (size, bold, italic, bullets), pictures and speaker notes, on a white page; the theme's look, tables, charts, shapes and groups are left out, and PPTX gets one picture per slide with the slide's text as alternative text. Only the *Index* part of a file counts toward the 50 MB limit of both, not the pictures.
 Writing (**PPTX → Keynote**, **XLSX, ODS, CSV, TSV → Numbers**) fills the empty document that the installed Keynote or Numbers ships, read from the app each time and never copied into Rondelle: without the app the entry isn't offered. Keynote gets one slide per PowerPoint slide on the template's own *title and bullets* layout (a wide 16:9 template for wide decks): the biggest text is the title, the other texts are the body (shrunk to fit its box), tables become body lines, notes become speaker notes, and the pictures are kept with their position and size (cropped ones are cut, formats that the system can't decode, like EMF and SVG, are left out; the same file used twice is stored once). Shapes, diagrams, colours and fonts are left out, and the text boxes of the source are merged into one body. Numbers gets one sheet and one table with the cells' text and numbers (no formulas or formats), up to 65 536 rows (the tile is as tall as the table) and 255 columns; a file with several sheets gives one Numbers file with a sheet and a table for each (the first sheet's table and the calculation engine's records for it are copied). These formats are not documented by Apple: files written this way follow the message layouts of Apple's own frameworks, but the project's own tests cannot open them in Keynote and Numbers, only read them back with Rondelle; a two-slide Keynote file and a small Numbers table were opened by hand and open without errors. **Open in Pages / Open in Numbers** (hidden by default, one click in Settings → Wheel to show) opens a file in Apple's app through macOS, where you save or export it.
@@ -135,13 +144,16 @@ PPTX** write one slide per page or image, with the page as a picture (it looks l
 text); the text of a PDF page goes in the picture's alternative text, and several images become one deck. PPTX files
 are limited to 50 MB, 1000 slides (a confirmation above 300) and the same limit on unpacked XML as Word files; old PPT
 files aren't supported.
-**Translate** (macOS 15 or later) makes a copy in Italian, English or French with Apple's Translation framework, which according to Apple works on the device: Rondelle still has no network access (a missing language is downloaded by macOS itself, after asking). The source language is recognized by itself; if there is too little text you are asked, and languages other than these three are refused. The format stays the same (DOC becomes DOCX; RTFD becomes RTF; web archives become HTML), subtitles keep their times, Markdown its marks and code blocks. Inside a paragraph, inline styles give way to the paragraph's main style. A **PDF comes back as plain text pages**, without its layout or images (scans go through OCR). Up to 2 million characters, about 3 KB per second on an Apple silicon Mac.
+**Translate** (macOS 15 or later) makes a copy in Italian, English or French with Apple's Translation framework, which according to Apple works on the device: Rondelle still has no network access (a missing language is downloaded by macOS itself, after asking). The source language is recognized by itself; if there is too little text you are asked, and languages other than these three are refused, except in a PDF. A **PDF in more than one language** is translated part by part, each from its own language (any language macOS translates); what is already in the target language stays as it is. When more than one of its languages could be translated, a window lists them with their share of the text and their pages and asks which: everything that isn't already in the target language, or only the ones ticked. The parts left out stay as in the original, where they were and as they looked. The format stays the same (DOC becomes DOCX; RTFD becomes RTF; web archives become HTML), subtitles keep their times, Markdown its marks and code blocks. Inside a paragraph, inline styles give way to the paragraph's main style. A **PDF keeps its layout**: the same pages, with lines, tables, pictures and backgrounds, and the translated text where the original was, in the same size, weight and colour, and in the document's own font when the PDF carries it (letters the embedded subset lacks come from the closest installed font; an accent alone, when only that is missing). Longer text goes on below, moving what follows in its column down, when that room is empty; otherwise it is made a little smaller where it is. Underlines follow the new text, columns and list items are kept apart, switched-off layers stay hidden. Figures, turned labels, names the translation keeps and text not seen on the page are left exactly as the page draws them. The original text is not left in the file. A page Rondelle can't redraw as it is (gradients, patterns, some kinds of pictures) becomes a picture with only the letters painted out, from the colours around them; pages that are pictures of text (scans, slides saved as images, scans with an invisible text layer) go through OCR, with each line's size, colour and weight read from its pixels. Text inside pictures on an ordinary page (a chart's labels) stays as it is. *Settings → Behaviour → Translate* can turn this off: the PDF then comes back as plain text pages. Up to 2 million characters, about 2–3 KB per second on an Apple silicon Mac (the system's translator sets the pace; text repeated on every page, like headers and footers, is translated once).
 
 **Hidden text in PDFs:** translation and conversion to text read hidden, white or covered text, and it appears in the result; Rondelle says so the first time it reads a PDF's text. To really black something out, turn the page into an image and use *Cover* in *Edit*.
 
 **Password hints**: Protected ZIP and PDF password can carry an optional hint (100 characters at most), shown when the password is asked. It is stored **in clear** next to the encrypted data, so anyone with the file can read or change it; a hint containing the password is refused. In a ZIP it is the archive comment (other apps show it too), in a PDF a comment after the end of the file (only Rondelle reads it, and re-saving elsewhere drops it).
 
-**Known limits:** no MKV/AVI/WMV *input* (not supported natively by macOS). PDF passwords use PDFKit's
+**Known limits:** no MKV, WebM, WMV, FLV, OGV or MXF *input*, and no MPEG-1/2 (.mpg) or DV: macOS has no reader or
+decoder for them, and adding one would mean a new library (ffmpeg, libvpx). AVI is read only with a codec macOS
+decodes, such as Motion JPEG; DivX and Xvid AVIs can't be read. TS, MTS and M2TS are read with H.264 or HEVC
+video; a Motion JPEG video goes into MP4, M4V and 3GP re-encoded to H.264, since only a Mac would play it as it is. PDF passwords use PDFKit's
 128-bit RC4, like Preview: weak protection, so for confidential data use Protected ZIP. Page numbers and watermark drop links and bookmarks.
 Remove background needs macOS 14.
 
@@ -153,6 +165,9 @@ Remove background needs macOS 14.
 - formats 1:1, 4:5 (Instagram post), 9:16 (story), 16:9 and 3:2;
 - border thickness and colour, rounded corners;
 - click one photo, then another, to swap them, or shuffle them all;
+- **per-photo crop**: scroll or pinch over a photo to zoom (1–4×), drag it to move the crop, double-click (or *Automatic crop*, greyed out when there is nothing to undo) to go back to the automatic crop: filling the cell, subject in the middle, no zoom; a drag is never taken for a click;
+- the chosen photo gets its own panel beside the preview: a Zoom slider, **Whole photo** (fit instead of fill, with the border colour beside it) and **Rotate 90°**, so everything works without a trackpad;
+- the preview and the saved file come from the same drawing code, only the size differs;
 - **smart crop**: Vision finds faces (or the most eye-catching subject) so crops keep them in frame;
 - saved as `Layout.jpg` (2160 px on the long side).
 
@@ -160,7 +175,8 @@ Remove background needs macOS 14.
 
 - thumbnails of every page; drag them to reorder;
 - rotate or delete single pages, reverse the order, name the output file;
-- images become pages, so photos and PDFs can be combined into one document.
+- images become pages, so photos and PDFs can be combined into one document;
+- one PDF only: **Save as: One PDF | Several PDFs** switches to several outputs (a line under the pages points to it until closed; the first time, three steps explain it, and the ⓘ button lists every gesture). A click on a page puts it in the active PDF (or takes it out), ⌘/⇧-click picks several pages to drag onto a PDF's tab, a page can be in more than one PDF, and *Fill* takes the same choices as *split into parts* (`2`, `every 4`, `1-3; 4-10`) as a start to fix by hand. Right-click a tab to rename (the file name), empty or remove it. Rotation and grid order apply to every output; pages in no PDF are left out. The PDFs land in a folder `name (parti)` beside the original, which is never touched.
 
 **Text (OCR)** uses Apple's Vision on device (Italian, English, French, German, Spanish, Portuguese): on an image it
 saves a `.txt` and copies the text to the clipboard; on a PDF it adds an invisible text layer so a scan becomes
@@ -177,6 +193,12 @@ installed: the files go on the clipboard and you paste them with ⌘V), **Copy**
 files' folder, with their quoted paths on the clipboard) and the full macOS share menu. More apps and macOS
 services can be added in Settings → Wheel → Share.
 
+**Float** pins the dropped files on the screen as a small stack that stays above every
+window, on every Space and over full-screen apps. Drag the stack onto a chat, an email or Finder to hand over all the
+files, drop more files on it to add them, drag the pin to move it. A click opens the list: drag one file out, double-click
+to open it, right-click to show it in Finder or take it off; ✕ closes the shelf. Each drop on the wheel makes its own
+shelf. The files stay where they are (the originals, not copies without metadata).
+
 With **Share without location and metadata** on (Settings → Privacy, on by default), photos, videos, audio and PDFs
 leave as temporary copies without GPS, device, dates and author, under the original name; the originals don't
 change. The app that reads your files has no network access.
@@ -188,7 +210,10 @@ the list offers every action that doesn't need a window) and returns the results
 actions or run from Finder's Quick Actions. The files are copied into the app's sandbox temporary folder and
 processed there: nothing is written next to the originals, and results that are folders (PDF pages, extracted
 archives) are returned as the files inside them. *Peso…* uses the default size from Settings. Temporary copies are
-deleted on a later run, after an hour.
+deleted on a later run, after an hour. With *Traduci*, the optional **Lingue da tradurre** names the languages to
+translate (*tedesco, spagnolo* or *de, es*); empty, everything that isn't already in the target language. A shortcut
+never stops to ask: a PDF in several languages gets no window, and a file with none of the languages named is left
+out with a message.
 
 ## Settings
 
@@ -210,7 +235,7 @@ shows in the Dock and has a menu bar; otherwise it lives only in the menu bar.
 
 ## Tutorial
 
-An animated tutorial built on the real wheel opens by itself at the first launch and again from Settings → Help or the menu bar (*How to use…*). Its last page asks for the Home folder permission.
+An animated tutorial built on the real wheel opens by itself at the first launch and again from Settings → Help or the menu bar (*How to use…*). Its last page asks for the Home folder permission. The first time, the tutorial can only be closed from that last page (it opens again at the next launch if the app was quit before); closing it without allowing any folder asks once more. The practice page can be skipped.
 
 ## Privacy and security
 
@@ -220,6 +245,10 @@ An animated tutorial built on the real wheel opens by itself at the first launch
   `UpdateCheck`, which only asks for the latest version (see [Updates](#updates)), and `FeedbackSend`, which sends the
   contact form in Settings → Help and contact when you press Send: your text, the email if you add one and, if you tick it, the app and
   macOS versions, to one fixed address (`api.formdall.de`, servers in Germany). Never files.
+- **Bleep → Find Words…** recognizes speech on this Mac only (`SFSpeechRecognizer` with on-device recognition required):
+  nothing is sent to Apple's servers, and where on-device recognition isn't available for the language it says so instead.
+  macOS asks for the *Speech Recognition* permission the first time the button is pressed, never at launch; without it,
+  choosing the parts by hand works as before.
 - Reads only the files you drop on the wheel and writes only to folders you explicitly allow. Permissions are
   stored as security-scoped bookmarks and can be revoked in Settings.
 - **Privacy manifest** (`Resources/PrivacyInfo.xcprivacy`): no tracking. It declares only what the contact form sends
@@ -296,6 +325,7 @@ RONDELLE_VALUE=0.5 $M --run --tools "Peso…" photo.heic   # answer the action's
 $M --render wheel.png photo.heic                # picture of the wheel
 $M --render-settings settings.png               # picture of the Settings window
 $M --layouts out/ 4:5 a.jpg b.jpg c.jpg          # every layout template for these photos
+$M --test-layout-zoom out/                       # Layout window: zoom, drag, whole photo, rotation, clicks, preview = saved file
 $M --assemble out.pdf a.pdf#2@90 photo.jpg b.pdf#1   # merge pages (page number, rotation)
 $M --trim clip.mov 1 3                           # keep seconds 1–3
 $M --render-window settings out.png wheel        # picture of a Settings pane (or layout/merge windows)
@@ -327,6 +357,13 @@ and audio) and runs the 26 conversions of every kind of file; V1–V4 (links, de
 | `Effects.swift` | Real-size wheel preview and the completion animation |
 | `TextRecognition.swift` | OCR: text from images, searchable PDFs |
 | `TrimWindow.swift` | Trim window for video and audio |
+| `AudioWave.swift` | Shared audio pieces: channel peaks, channel mix, block-by-block player, waveform row |
+| `AudioChannels.swift` | «Convert Audio Channels» window |
+| `Bleep.swift` | Bleep: covering parts with a tone or silence, video sound in and out, words to parts, on-device word recognition |
+| `BleepWindow.swift` | «Bleep» window: waveform with parts, their list, preview, Find Words |
+| `AudioVisualizer.swift` | Audio Visualizer: levels of every video frame (spectrum, envelope, wave), the nine styles, colours, background and cover art, writing the MP4 (whole file or a stretch) |
+| `AudioVisualizerWindow.swift` | «Audio Visualizer» window: live preview with listening, Style, Shape, Colour, Background, Cover, Duration, Create Visualization |
+| `Float.swift` | «Float» (Share wheel): shelves of files pinned on the screen, the stack, the list, dragging files in and out |
 | `JobHistory.swift` | Recent jobs and *Undo last conversion* |
 | `WheelConfig.swift` | Which actions each wheel shows, and their order |
 | `FinderServices.swift` | Finder right-click services and the click-to-use wheel |

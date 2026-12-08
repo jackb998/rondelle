@@ -91,6 +91,136 @@ enum PDFOps {
         return [folder]
     }
 
+    /// The pages a typed choice means, as indexes in the document's order: «1-3, 7» keeps those pages, «tranne 2, 5»
+    /// (or «except», «sauf», «!») keeps every other one. A number alone, a range «a-b», or «a-» up to the last page.
+    static func pageSelection(_ text: String, count: Int) throws -> [Int] {
+        var rest = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var excluding = false
+        for word in Set(["tranne", "except", "sauf", L("tranne").lowercased(), "!"]) where rest.hasPrefix(word) {
+            excluding = true
+            rest = String(rest.dropFirst(word.count))
+            break
+        }
+        let invalid = OpError.failed(L("«%@» non indica pagine valide: scrivi per esempio 1-3, 7 (il PDF ha %@ pagine)", text, count))
+        var chosen = Set<Int>()
+        let pieces = rest.replacingOccurrences(of: "–", with: "-").replacingOccurrences(of: "—", with: "-")
+            .components(separatedBy: CharacterSet(charactersIn: ",;")).map { $0.filter { !$0.isWhitespace } }.filter { !$0.isEmpty }
+        guard !pieces.isEmpty else { throw invalid }
+        for piece in pieces {
+            let ends = piece.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+            guard ends.count <= 2, let first = Int(ends[0]), first >= 1, first <= count else { throw invalid }
+            var last = first
+            if ends.count == 2 {
+                if ends[1].isEmpty { last = count } else {
+                    guard let typed = Int(ends[1]), typed >= first, typed <= count else { throw invalid }
+                    last = typed
+                }
+            }
+            chosen.formUnion((first - 1)...(last - 1))
+        }
+        let pages = (0..<count).filter { chosen.contains($0) != excluding }
+        guard !pages.isEmpty else { throw OpError.failed(L("nessuna pagina resta nel PDF")) }
+        return pages
+    }
+
+    /// The groups of pages a typed choice for «Dividi in parti» means, as indexes: «3» makes 3 parts as equal as possible
+    /// (the first ones take the extra page), «ogni 4» (or «every», «tous les», «chaque») blocks of 4 pages, «1-3; 4-10»
+    /// one part per piece between «;», each read as «Estrai pagine» reads its choice.
+    static func partGroups(_ text: String, count: Int) throws -> [[Int]] {
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let invalid = OpError.failed(L("«%@» non indica parti valide: scrivi per esempio 2, ogni 4 o 1-3; 4-10 (il PDF ha %@ pagine)", text, count))
+        guard !typed.isEmpty, count > 0 else { throw invalid }
+        if let parts = Int(typed) {
+            guard parts >= 1 else { throw invalid }
+            guard parts <= count else { throw OpError.failed(L("%@ parti sono più delle pagine del PDF (%@)", parts, count)) }
+            var start = 0
+            return LayoutRenderer.balanced(count, parts: parts).map { size in
+                defer { start += size }
+                return Array(start..<(start + size))
+            }
+        }
+        for word in Set(["ogni", "every", "tous les", "chaque", L("ogni").lowercased()]) where typed.hasPrefix(word) {
+            guard let size = Int(typed.dropFirst(word.count).trimmingCharacters(in: .whitespaces)), size >= 1 else { throw invalid }
+            return stride(from: 0, to: count, by: size).map { Array($0..<min($0 + size, count)) }
+        }
+        let pieces = typed.components(separatedBy: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard !pieces.contains(where: \.isEmpty) else { throw invalid }
+        // One piece that means nothing («abc», «11»): the examples of parts, not those of «Estrai pagine».
+        do { return try pieces.map { try pageSelection($0, count: count) } } catch where pieces.count == 1 { throw invalid }
+    }
+
+    /// Page numbers as a short label: [0, 1, 2, 6] → «1-3, 7».
+    static func pagesLabel(_ pages: [Int]) -> String {
+        var runs: [(Int, Int)] = []
+        for page in pages {
+            if let last = runs.last, last.1 + 1 == page { runs[runs.count - 1].1 = page } else { runs.append((page, page)) }
+        }
+        return runs.map { $0.0 == $0.1 ? "\($0.0 + 1)" : "\($0.0 + 1)-\($0.1 + 1)" }.joined(separator: ", ")
+    }
+
+    /// «Dividi in parti»: one PDF per group of pages, in a folder «name (parti)» beside the original, which is not
+    /// touched. The choice is checked before the folder is made, so a refused one leaves nothing behind.
+    static func splitParts(_ url: URL, _ choice: String) throws -> [URL] {
+        guard let doc = PDFDocument(url: url), doc.pageCount > 0 else { throw OpError.unreadable(url) }
+        guard !doc.isLocked else { throw OpError.unsupported(L("PDF protetto da password")) }
+        let groups = try partGroups(choice, count: doc.pageCount)
+        try confirmPages(doc.pageCount, of: url)
+        let base = url.deletingPathExtension().lastPathComponent
+        return try writeParts(groups.enumerated().map { i, pages in
+            OutputPart(refs: pages.map { PageRef(url: url, page: $0, rotation: 0) }, name: partName(base, i + 1, pages))
+        }, beside: url)
+    }
+
+    /// One PDF to write: its pages (order and rotation included) and its file name without «.pdf».
+    struct OutputPart {
+        let refs: [PageRef]
+        let name: String
+    }
+
+    /// The usual name of a part: «name - parte 2 (p. 6-10)».
+    static func partName(_ base: String, _ number: Int, _ pages: [Int]) -> String {
+        "\(base) - \(L("parte")) \(number) (p. \(pagesLabel(pages)))"
+    }
+
+    /// A typed name made safe as a file name: no «/» or «:», no leading dot, no «.pdf» at the end.
+    static func fileBase(_ typed: String) -> String {
+        var base = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        if base.lowercased().hasSuffix(".pdf") { base = String(base.dropLast(4)).trimmingCharacters(in: .whitespaces) }
+        if base.isEmpty || base.hasPrefix(".") { base = L("Documento") + base }
+        return base
+    }
+
+    /// Writes each non-empty part as a PDF in a folder «name (parti)» beside `url`, which is not touched. Nothing to
+    /// write is refused before the folder is made; a job stopped or failed halfway takes the folder away again.
+    /// Used by «Dividi in parti» and by «Organizza» with «Più PDF».
+    static func writeParts(_ parts: [OutputPart], beside url: URL) throws -> [URL] {
+        let parts = parts.filter { !$0.refs.isEmpty }
+        guard !parts.isEmpty else { throw OpError.failed(L("nessuna pagina in nessun PDF")) }
+        let folder = try FileNaming.folder(for: url, suffix: "parti")
+        do {
+            for part in parts {
+                try checkCancelled()
+                let file = FileNaming.unique(folder.appendingPathComponent(fileBase(part.name) + ".pdf"))
+                try assemble(part.refs, to: file)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+        return [folder]
+    }
+
+    /// «Estrai pagine»: one PDF with only the chosen pages, in the document's order. The original is not touched.
+    static func extractPages(_ url: URL, _ choice: String) throws -> [URL] {
+        guard let doc = PDFDocument(url: url), doc.pageCount > 0 else { throw OpError.unreadable(url) }
+        guard !doc.isLocked else { throw OpError.unsupported(L("PDF protetto da password")) }
+        let pages = try pageSelection(choice, count: doc.pageCount)
+        let out = FileNaming.output(for: url, ext: "pdf", suffix: "estratto")
+        try assemble(pages.map { PageRef(url: url, page: $0, rotation: 0) }, to: out)
+        return [out]
+    }
+
     // MARK: Convert
 
     static func toImages(_ url: URL, type: UTType, dpi: CGFloat = 150) throws -> [URL] {

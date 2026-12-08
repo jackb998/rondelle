@@ -3,6 +3,7 @@ import SwiftUI
 /// Settings → Formati: what converts to what, one table per kind of file, built from the convert wheels
 /// themselves (so it is never out of date). Click two formats, or a cell, to see if a conversion exists.
 struct FormatsPane: View {
+    @ObservedObject private var found = SettingsSearch.shared
     struct Table: Identifiable {
         let title: String
         let symbol: String
@@ -10,36 +11,60 @@ struct FormatsPane: View {
         var id: String { title }
     }
 
-    private let tables = [
-        Table(title: "Immagini", symbol: "photo.on.rectangle", rows: ["jpg", "png", "heic", "webp", "tiff", "gif", "bmp", "avif", "dng", "cr3", "nef", "arw"]),
+    static let tables = [
+        Table(title: "Immagini", symbol: "photo.on.rectangle", rows: ["jpg", "png", "heic", "webp", "tiff", "gif", "bmp", "avif", "svg", "ico", "icns", "dng", "cr3", "nef", "arw"]),
         Table(title: "PDF", symbol: "doc.richtext", rows: ["pdf"]),
         Table(title: "Documenti", symbol: "doc.text", rows: ["docx", "doc", "rtf", "rtfd", "odt", "html", "txt", "md", "webarchive", "pages"]),
         Table(title: "Fogli di calcolo", symbol: "tablecells", rows: ["xlsx", "ods", "csv", "tsv", "numbers"]),
         Table(title: "Presentazioni", symbol: "rectangle.on.rectangle", rows: ["pptx", "key"]),
-        Table(title: "Video", symbol: "film", rows: ["mov", "mp4", "m4v"]),
+        Table(title: "Video", symbol: "film", rows: ["mov", "mp4", "m4v", "3gp", "ts", "mts", "m2ts", "avi"]),
         Table(title: "Audio", symbol: "waveform", rows: ["mp3", "m4a", "wav", "aiff", "flac", "caf"]),
         Table(title: "Sottotitoli", symbol: "captions.bubble", rows: ["srt", "vtt"]),
     ]
 
     var body: some View {
+        ScrollViewReader { tables in
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                Text(L("Clicca un formato di partenza e uno di arrivo (o direttamente una casella): verde se Rondelle sa convertire, rosso se no. Un terzo clic azzera."))
+                Text(HL("Clicca un formato di partenza e uno di arrivo (o direttamente una casella): verde se Rondelle sa convertire, rosso se no. Un terzo clic azzera."))
                     .font(.callout).foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)
-                ForEach(tables) { table in
+                ForEach(Self.tables) { table in
                     VStack(alignment: .leading, spacing: 8) {
-                        Label(L(table.title), systemImage: table.symbol).font(.headline)
+                        Label(HL(table.title), systemImage: table.symbol).font(.headline)
                         ConversionTable(rows: table.rows)
                     }
+                    .id(table.id)
                 }
             }
             .padding(20)
         }
+        .onAppear { showFound(tables) }
+        .onChange(of: found.query) { _ in showFound(tables) }
+        }
+    }
+}
+
+extension FormatsPane {
+    /// The first table with a format the search found.
+    static func foundTable(_ search: SettingsSearch) -> String? {
+        let words = search.words
+        guard !words.isEmpty else { return nil }
+        return tables.first { table in
+            SettingsSearch.matches(words, L(table.title)) || table.rows.contains { ext in
+                ([ext, FileHints.name(ofExtension: ext)] + ActionCatalog.convertTargets(forExtension: ext)).contains { SettingsSearch.matches(words, $0) }
+            }
+        }?.id
+    }
+
+    private func showFound(_ tables: ScrollViewProxy) {
+        guard let table = Self.foundTable(found) else { return }
+        if Motion.enabled { withAnimation(Motion.swiftUIMove) { tables.scrollTo(table, anchor: .top) } } else { tables.scrollTo(table, anchor: .top) }
     }
 }
 
 private struct ConversionTable: View {
+    @ObservedObject private var found = SettingsSearch.shared
     let rows: [String]
     private let columns: [String]
     private let possible: [String: Set<String>]
@@ -128,7 +153,7 @@ private struct ConversionTable: View {
     }
 
     private func header(_ title: String, r: Int?, c: Int?) -> some View {
-        Text(title)
+        Text(HT(title))
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
             .lineLimit(1).minimumScaleFactor(0.6)

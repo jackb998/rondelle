@@ -15,10 +15,75 @@ enum MediaOps {
            !probe.supportedFileTypes.contains(fileType) {
             preset = AVAssetExportPresetHighestQuality
         }
+        // Motion JPEG from an AVI copied as it is into an MP4 opens only on a Mac: re-encoded to H.264.
+        if preset == AVAssetExportPresetPassthrough, fileType != .mov, !(await usesCodecs(asset, video: mp4Video)) {
+            preset = AVAssetExportPresetHighestQuality
+        }
         let keep = FormatSettings.keepMetadata(format)
         return try await export(asset, from: url, preset: preset, fileType: fileType, ext: ext, suffix: nil) { session in
             if !keep { neutralizeMetadata(session) }
         }
+    }
+
+    /// 3GP, for old phones: passthrough when the codecs fit (H.264/AAC and similar), otherwise an H.264 copy at the
+    /// size chosen in Settings → Conversioni → 3GP that is then put into the 3GP container without re-encoding.
+    static func to3GP(_ url: URL) async throws -> [URL] {
+        let asset = AVURLAsset(url: url)
+        let quality = FormatSettings.videoQuality("3GP")
+        let keep = FormatSettings.keepMetadata("3GP")
+        func fits(_ asset: AVAsset) async -> Bool {
+            // AVFoundation offers 3GP for a Motion JPEG video too, then stops halfway: the codecs are checked first.
+            guard await usesCodecs(asset, video: [kCMVideoCodecType_H264, kCMVideoCodecType_H263],
+                                   audio: [kAudioFormatMPEG4AAC, kAudioFormatAMR]) else { return false }
+            return AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough)?.supportedFileTypes.contains(.mobile3GPP) == true
+        }
+        if quality == .original, await fits(asset) {
+            return try await export(asset, from: url, preset: AVAssetExportPresetPassthrough, fileType: .mobile3GPP, ext: "3gp", suffix: nil) {
+                if !keep { neutralizeMetadata($0) }
+            }
+        }
+        // H.264 first (HighestQuality never writes HEVC), in a scratch folder that goes away with this function.
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("rondelle-3gp-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let h264 = scratch.appendingPathComponent("step.mp4")
+        let preset = quality == .original ? AVAssetExportPresetHighestQuality : quality.preset
+        guard let session = AVAssetExportSession(asset: asset, presetName: preset), session.supportedFileTypes.contains(.mp4) else {
+            throw OpError.unsupported(L("questo file non può essere convertito con AVFoundation"))
+        }
+        session.outputURL = h264
+        session.outputFileType = .mp4
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in session.exportAsynchronously { done.resume() } }
+        } onCancel: { session.cancelExport() }
+        try Task.checkCancellation()
+        guard session.status == .completed else { throw session.error ?? OpError.failed("esportazione") }
+        let step = AVURLAsset(url: h264)
+        guard await fits(step) else { throw OpError.unsupported(L("formato .%@ per questo file", "3gp")) }
+        return try await export(step, from: url, preset: AVAssetExportPresetPassthrough, fileType: .mobile3GPP, ext: "3gp", suffix: nil) {
+            if !keep { neutralizeMetadata($0) }
+        }
+    }
+
+    /// The video codecs an MP4 is expected to hold.
+    private static let mp4Video: Set<FourCharCode> = [kCMVideoCodecType_H264, kCMVideoCodecType_HEVC, kCMVideoCodecType_MPEG4Video,
+                                                      kCMVideoCodecType_AV1, kCMVideoCodecType_DolbyVisionHEVC]
+
+    /// Whether every video (and, when `audio` is given, every audio) track uses one of these codecs.
+    private static func usesCodecs(_ asset: AVAsset, video: Set<FourCharCode>, audio: Set<FourCharCode>? = nil) async -> Bool {
+        guard let tracks = try? await asset.load(.tracks) else { return false }
+        for track in tracks {
+            let allowed: Set<FourCharCode>? = track.mediaType == .video ? video : track.mediaType == .audio ? audio : nil
+            guard let allowed else { continue }
+            let formats = (try? await track.load(.formatDescriptions)) ?? []
+            if formats.contains(where: { !allowed.contains(CMFormatDescriptionGetMediaSubType($0)) }) { return false }
+        }
+        return true
+    }
+
+    /// Apple ProRes 422 in a MOV, for editing: every frame is whole, so the file is large but cuts anywhere.
+    static func toProRes(_ url: URL) async throws -> [URL] {
+        try await export(AVURLAsset(url: url), from: url, preset: AVAssetExportPresetAppleProRes422LPCM, fileType: .mov, ext: "mov", suffix: "ProRes")
     }
 
     /// The asset's metadata minus its position (ISO 6709 coordinates, accuracy, ©xyz…); nil when there is none
@@ -170,8 +235,17 @@ enum MediaOps {
     /// Passthrough (no re-encoding): same quality, done in seconds.
     static func stripMetadata(_ url: URL) async throws -> [URL] {
         let ext = url.pathExtension.lowercased()
-        let (fileType, outExt): (AVFileType, String) = ext == "mov" ? (.mov, "mov") : ext == "m4v" ? (.m4v, "m4v") : (.mp4, "mp4")
-        return try await export(AVURLAsset(url: url), from: url, preset: AVAssetExportPresetPassthrough,
+        var (fileType, outExt): (AVFileType, String) = ext == "mov" ? (.mov, "mov") : ext == "m4v" ? (.m4v, "m4v")
+            : ext == "3gp" ? (.mobile3GPP, "3gp") : (.mp4, "mp4")
+        let asset = AVURLAsset(url: url)
+        // TS, AVI…: the copy is an MP4, or a MOV when the codecs (Motion JPEG, ProRes) don't go in an MP4.
+        var preset = AVAssetExportPresetPassthrough
+        let fitsMP4 = await usesCodecs(asset, video: mp4Video)
+        let mp4Codecs = fileType == .mov || fitsMP4
+        if let probe = AVAssetExportSession(asset: asset, presetName: preset), !probe.supportedFileTypes.contains(fileType) || !mp4Codecs {
+            if probe.supportedFileTypes.contains(.mov) { (fileType, outExt) = (.mov, "mov") } else { preset = AVAssetExportPresetHighestQuality; (fileType, outExt) = (.mp4, "mp4") }
+        }
+        return try await export(asset, from: url, preset: preset,
                                 fileType: fileType, ext: outExt, suffix: L("senza metadati")) { session in
             // An empty list means "copy the original's" in passthrough: one neutral item replaces them all.
             let neutral = AVMutableMetadataItem()
@@ -432,8 +506,68 @@ enum MediaOps {
         }
     }
 
+    /// «Comprimi +» for audio: AAC at 32 kbit/s per channel (64 for stereo, never more than two channels) in an M4A, about
+    /// a quarter of what «Comprimi» writes on music. The loss can be heard. Where the encoder refuses that rate for the
+    /// file's sample rate, the next one up.
+    static func compressAudio(_ url: URL) async throws -> [URL] {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw OpError.unreadable(url) }
+        let source = try await track.load(.formatDescriptions).first?.audioStreamBasicDescription
+        let channels = min(max(Int(source?.mChannelsPerFrame ?? 2), 1), 2)
+        // AAC takes these rates only: anything else (88,2 and 96 kHz…) is brought to 44,1 kHz.
+        let rate = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000].first { Double($0) == source?.mSampleRate } ?? 44100
+        let out = FileNaming.output(for: url, ext: "m4a", suffix: "molto compresso")
+        let temp = FileNaming.scratchName(next: out)
+        FileNaming.reservations?.add(temp)
+        var failure: Error = OpError.failed("esportazione")
+        for perChannel in [32_000, 48_000, 64_000] {
+            try? FileManager.default.removeItem(at: temp)
+            do {
+                let reader = try AVAssetReader(asset: asset)
+                let pcm = AVAssetReaderTrackOutput(track: track, outputSettings: [
+                    AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: channels,
+                    AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+                ])
+                let writer = try AVAssetWriter(outputURL: temp, fileType: .m4a)
+                let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate,
+                                               AVNumberOfChannelsKey: channels, AVEncoderBitRateKey: perChannel * channels]
+                guard reader.canAdd(pcm), writer.canApply(outputSettings: settings, forMediaType: .audio) else { continue }
+                let aac = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
+                aac.expectsMediaDataInRealTime = false
+                guard writer.canAdd(aac) else { continue }
+                reader.add(pcm); writer.add(aac)
+                guard reader.startReading(), writer.startWriting() else { throw reader.error ?? writer.error ?? failure }
+                writer.startSession(atSourceTime: .zero)
+                while let sample = pcm.copyNextSampleBuffer() {
+                    if Task.isCancelled { reader.cancelReading(); writer.cancelWriting(); throw CancellationError() }
+                    while !aac.isReadyForMoreMediaData {
+                        guard writer.status == .writing else { throw writer.error ?? failure }
+                        try await Task.sleep(nanoseconds: 2_000_000)
+                    }
+                    guard aac.append(sample) else { throw writer.error ?? failure }
+                }
+                guard reader.status == .completed else { writer.cancelWriting(); throw reader.error ?? failure }
+                aac.markAsFinished()
+                await writer.finishWriting()
+                guard writer.status == .completed else { throw writer.error ?? failure }
+                guard FileNaming.fileSize(temp) < FileNaming.fileSize(url) else { throw OpError.notSmaller }
+                try FileNaming.replace(out, with: temp)
+                return [out]
+            } catch let error as CancellationError {
+                failure = error; break
+            } catch OpError.notSmaller {
+                failure = OpError.notSmaller; break
+            } catch {
+                failure = error
+            }
+        }
+        try? FileManager.default.removeItem(at: temp)
+        try? FileManager.default.removeItem(at: out)
+        throw failure
+    }
+
     /// Writes processed audio in the source format when it is uncompressed, otherwise as AAC.
-    private static func rewrite(_ url: URL, suffix: String, channels: AVAudioChannelCount, sampleRate: Double,
+    static func rewrite(_ url: URL, suffix: String, channels: AVAudioChannelCount, sampleRate: Double,
                                 body: (AVAudioFile) throws -> Void) throws -> [URL] {
         let ext = url.pathExtension.lowercased()
         var settings: [String: Any] = [AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: channels]
@@ -467,7 +601,7 @@ enum MediaOps {
 
     // MARK: Export
 
-    private static func export(_ asset: AVAsset, from source: URL, preset: String, fileType: AVFileType,
+    static func export(_ asset: AVAsset, from source: URL, preset: String, fileType: AVFileType,
                                ext: String, suffix: String?,
                                configure: ((AVAssetExportSession) -> Void)? = nil) async throws -> [URL] {
         guard let session = AVAssetExportSession(asset: asset, presetName: preset) else {
@@ -487,8 +621,16 @@ enum MediaOps {
         session.shouldOptimizeForNetworkUse = true
         if let withoutLocation { session.metadata = withoutLocation }
         configure?(session)
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            session.exportAsynchronously { done.resume() }
+        // «Annulla» stops the export itself: without this the job ran to the end and only then gave up.
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                session.exportAsynchronously { done.resume() }
+            }
+        } onCancel: { session.cancelExport() }
+        if Task.isCancelled {
+            try? FileManager.default.removeItem(at: temp)
+            try? FileManager.default.removeItem(at: out)
+            throw CancellationError()
         }
         guard session.status == .completed else {
             try? FileManager.default.removeItem(at: temp)

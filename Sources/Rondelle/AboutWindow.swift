@@ -34,8 +34,6 @@ private struct AboutView: View {
             Text(L("Rondelle")).font(.title3.weight(.semibold))
             Text(L("Versione %@", info["CFBundleShortVersionString"] as? String ?? "—"))
                 .font(.callout)
-            Text(L("Build %@", info["CFBundleVersion"] as? String ?? "—"))
-                .font(.caption).foregroundStyle(.secondary)
             Button {
                 NSWorkspace.shared.open(Website.url)
             } label: {

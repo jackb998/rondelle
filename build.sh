@@ -1,7 +1,9 @@
 #!/bin/zsh
-# Builds Rondelle.app into ./build (ad-hoc signed, Apple Silicon).
+# Builds Rondelle.app into ./build (Apple Silicon). Ad-hoc signed; with RONDELLE_SIGN_ID set to a
+# «Developer ID Application: …» identity, signed with it instead (see tools/signing.sh).
 set -euo pipefail
 cd "$(dirname "$0")"
+source tools/signing.sh
 
 # Shortcuts (App Intents): the compiler also writes the intents' constant values, which
 # appintentsmetadataprocessor turns into Contents/Resources/Metadata.appintents (what Xcode does on its own).
@@ -51,7 +53,8 @@ tools/add_update_check.sh "$APP" "$UC_BIN"
 tools/add_feedback_send.sh "$APP" "$FS_BIN"
 xattr -cr "$APP"   # Desktop/iCloud adds Finder metadata that codesign rejects
 # Hardened Runtime + App Sandbox (see Resources/Rondelle.entitlements).
-codesign --force --options runtime --entitlements Resources/Rondelle.entitlements --sign - "$APP"
+codesign "${SIGN_ARGS[@]}" --entitlements Resources/Rondelle.entitlements "$APP"
+codesign --verify --strict --deep "$APP"
 
 echo "Creata $APP"
 

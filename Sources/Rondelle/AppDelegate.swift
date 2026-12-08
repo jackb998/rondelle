@@ -28,8 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setUpStatusItem()
         NSApp.servicesProvider = services
         NSUpdateDynamicServices()
-        if !UserDefaults.standard.bool(forKey: "didShowWelcome") {
-            UserDefaults.standard.set(true, forKey: "didShowWelcome")
+        // At every launch until the tutorial's last page was shown once (it can't be closed before); whoever saw the
+        // earlier tutorial («didShowWelcome») counts as having seen it (TutorialProgress.reachedLast).
+        if !TutorialProgress.reachedLast {
             DispatchQueue.main.async { TutorialWindow.shared.show() }
         }
 
@@ -44,6 +45,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             JobRunner.run(action, urls: urls)
         }
         monitor.start()
+        // Once the launch has settled: the first wheel of the session opens as fast as the next ones.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [wheel] in wheel.warmUp() }
         Updates.onChange = { [weak self] in self?.showUpdateState() }
         Updates.startAutomaticChecks()
     }

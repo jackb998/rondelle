@@ -106,7 +106,7 @@ enum CompletionAnimation {
                             moving: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, start: CACurrentMediaTime())
 
         DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
-            NSAnimationContext.runAnimationGroup({ $0.duration = 0.3; panel.animator().alphaValue = 0 }) {
+            NSAnimationContext.runAnimationGroup({ $0.duration = Motion.slow; $0.timingFunction = Motion.exit; panel.animator().alphaValue = 0 }) {
                 MainActor.assumeIsolated {
                     panel.orderOut(nil)
                     panels.removeAll { $0 === panel }

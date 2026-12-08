@@ -18,19 +18,30 @@ struct ConvertWithRondelle: AppIntent {
     @Parameter(title: "Azione", optionsProvider: ActionOptions())
     var action: String
 
+    /// «Traduci» on a PDF in more than one language (C4): which of them to translate. Empty: all that isn't already in
+    /// the language translated into.
+    @Parameter(title: "Lingue da tradurre",
+               description: "Solo per Traduci: le lingue del file da tradurre, per esempio «tedesco, spagnolo» o «de, es». Vuoto: tutto ciò che non è già nella lingua d'arrivo.")
+    var languages: String?
+
     static var parameterSummary: some ParameterSummary {
-        Summary("Converti \(\.$files) con \(\.$action)")
+        Summary("Converti \(\.$files) con \(\.$action)") {
+            \.$languages
+        }
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<[IntentFile]> {
-        .result(value: try await ShortcutsWorkspace.run(files, action: action))
+        .result(value: try await ShortcutsWorkspace.run(files, action: action, languages: languages))
     }
 }
 
 extension ShortcutsWorkspace {
     /// The body of the Shortcuts action (also called by the development command line for testing).
-    static func run(_ files: [IntentFile], action: String) async throws -> [IntentFile] {
+    static func run(_ files: [IntentFile], action: String, languages: String? = nil) async throws -> [IntentFile] {
         guard !files.isEmpty else { throw IntentError.message(L("Nessun file da elaborare.")) }
+        // «Lingue da tradurre» (C4): read first, so that a word that isn't a language stops the shortcut at once.
+        let given: Set<String>?
+        do { given = try languages.flatMap { try LanguageChoice.codes(in: $0) } } catch { throw IntentError.message(error.localizedDescription) }
         guard files.count <= Limits.maxShortcutFiles else {
             throw IntentError.message(L("Troppi file: al massimo %@ per volta.", Limits.maxShortcutFiles))
         }
@@ -59,7 +70,7 @@ extension ShortcutsWorkspace {
         var outputs: [URL] = []
         var errors: [String] = []
         // No dialogs from a shortcut: any question (e.g. a very compressed archive) is answered "no".
-        try await Prompts.$allowed.withValue(false) { try await FileNaming.$outputOverride.withValue(job.outputs) {
+        try await LanguageChoice.$given.withValue(given) { try await Prompts.$allowed.withValue(false) { try await FileNaming.$outputOverride.withValue(job.outputs) {
             switch work {
             case .asking, .askingAll:
                 break
@@ -74,7 +85,7 @@ extension ShortcutsWorkspace {
                 do { outputs = try await FileNaming.cleaningUpOnFailure { try await run(inputs) } }
                 catch { errors.append(error.localizedDescription) }
             }
-        } }
+        } } }
 
         // Partial success still returns what was made; with nothing made, the first error stops the shortcut.
         guard !outputs.isEmpty else {

@@ -58,11 +58,12 @@ enum WheelGroups {
         Spec(id: "group.subtitles", title: "Sottotitoli", symbol: "captions.bubble", members: keys(["SRT italiano", "SRT inglese", "SRT francese"])),
         Spec(id: "group.compose", title: "PDF e layout", symbol: "doc.on.doc", members: { $0.key == "Layout" || ($0.key == "PDF" && $0.symbol != nil) }),
         Spec(id: "group.turn", title: "Ruota", symbol: "rotate.right", members: keys(["Ruota a destra", "Ruota a sinistra", "Capovolgi"])),
-        Spec(id: "group.pages", title: "Unisci e dividi", symbol: "doc.on.doc", members: keys(["merge", "Dividi"])),
+        Spec(id: "group.pages", title: "Unisci e dividi", symbol: "doc.on.doc", members: keys(["merge", "Dividi", "Estrai pagine", "Dividi in parti"])),
         Spec(id: "group.protect", title: "Protezione", symbol: "lock", members: keys(["Oscura", "Password", "Sblocca", "Filigrana"])),
         Spec(id: "group.translate", title: "Traduci", symbol: "translate", members: keys(["In italiano", "In inglese", "In francese"])),
         Spec(id: "group.speed", title: "Velocità", symbol: "speedometer", members: keys(["2×", "0,5×"])),
         Spec(id: "group.audio", title: "Audio", symbol: "speaker.wave.2", members: keys(["Muto", "Solo audio"])),
+        Spec(id: "group.channels", title: "Canali", symbol: "speaker.wave.2", members: keys(["Mono", "Canali"])),
         Spec(id: "group.zip", title: "ZIP", symbol: "archivebox", members: keys(["ZIP", "ZIP protetto", "TAR.GZ"])),
     ]
 

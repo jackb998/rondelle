@@ -8,18 +8,25 @@ enum FormatSettings {
     static let groups: [(title: String, formats: [String])] = [
         ("Immagini", ["JPG", "PNG", "HEIC", "WebP", "TIFF", "GIF", "BMP"]),
         ("PDF", ["PDF → immagini"]),
-        ("Video", ["MP4", "MOV", "M4V", "GIF animata"]),
+        ("Video", ["MP4", "MOV", "M4V", "3GP", "GIF animata"]),
         ("Audio", ["M4A", "MP3", "WAV", "AIFF"]),
         ("Fogli di calcolo", ["CSV"]),
     ]
 
     static let imageQualityFormats: Set<String> = ["JPG", "HEIC", "WebP"]
-    static let videoFormats: Set<String> = ["MP4", "MOV", "M4V"]
+    static let videoFormats: Set<String> = ["MP4", "MOV", "M4V", "3GP"]
 
     /// «JPG» was shown as «JPEG» until 0.9.6: its settings stay under the old name.
     static func key(_ format: String, _ option: String) -> String { "format.\(format == "JPG" ? "JPEG" : format).\(option)" }
 
     private static var defaults: UserDefaults { .standard }
+
+    /// «Traduci» on a PDF: the same pages with the text translated in place (on by default), or plain text pages.
+    static let translatedPDFLayoutKey = "translate.pdf.keepLayout"
+    static var translatedPDFKeepsLayout: Bool {
+        if let forced = ProcessInfo.processInfo.environment["RONDELLE_PDF_LAYOUT"] { return forced != "0" }
+        return defaults.object(forKey: translatedPDFLayoutKey) as? Bool ?? true
+    }
 
     private static func value<T>(_ format: String, _ option: String, _ fallback: T) -> T {
         defaults.object(forKey: key(format, option)) as? T ?? fallback

@@ -1,0 +1,467 @@
+{
+ "note": "Version as shown to users; build counts every build since the first. 'changes' is the commit subject (Italian, to be rewritten in English for the site).",
+ "builds": [
+  {
+   "build": 1,
+   "version": "0.1",
+   "date": "2026-10-19",
+   "release": null,
+   "changes": "Mandarino 0.2: convertitore di file con ruota Shift+trascina"
+  },
+  {
+   "build": 3,
+   "version": "0.3",
+   "date": "2026-10-19",
+   "release": null,
+   "changes": "Mandarino 0.3: impostazioni e README in inglese"
+  },
+  {
+   "build": 4,
+   "version": "0.4",
+   "date": "2026-10-19",
+   "release": null,
+   "changes": "Mandarino 0.4: Layout e Unisci/Organizza"
+  },
+  {
+   "build": 5,
+   "version": "0.5",
+   "date": "2026-10-19",
+   "release": null,
+   "changes": "Mandarino 0.5: anteprima a grandezza reale, nomi completi, animazione"
+  },
+  {
+   "build": 6,
+   "version": "0.5.1",
+   "date": "2026-10-19",
+   "release": null,
+   "changes": "Ruota: evidenziazione del nome per tutte le voci al passaggio del mouse"
+  },
+  {
+   "build": 7,
+   "version": "0.6",
+   "date": "2026-10-19",
+   "release": null,
+   "changes": "Mandarino 0.6: OCR, Taglia, Annulla, Recenti, ruota personalizzabile, Finder e stile macOS 27"
+  },
+  {
+   "build": 8,
+   "version": "0.6.1",
+   "date": "2026-10-20",
+   "release": null,
+   "changes": "Sicurezza 0.6.1: correzioni dal secondo audit"
+  },
+  {
+   "build": 9,
+   "version": "0.6.2",
+   "date": "2026-10-20",
+   "release": null,
+   "changes": "Versione 0.6.2 (build 9)"
+  },
+  {
+   "build": 10,
+   "version": "0.7.0",
+   "date": "2026-10-20",
+   "release": null,
+   "changes": "Versione 0.7.0 (build 10)"
+  },
+  {
+   "build": 11,
+   "version": "0.6.3",
+   "date": "2026-10-20",
+   "release": null,
+   "changes": "Versione 0.6.3 (build 11)"
+  },
+  {
+   "build": 12,
+   "version": "0.7.1",
+   "date": "2026-10-20",
+   "release": null,
+   "changes": "Versione 0.7.1 (build 12)"
+  },
+  {
+   "build": 13,
+   "version": "0.7.2",
+   "date": "2026-10-21",
+   "release": null,
+   "changes": "Versione 0.7.2 (build 13)"
+  },
+  {
+   "build": 14,
+   "version": "0.8.0",
+   "date": "2026-10-24",
+   "release": null,
+   "changes": "Versione 0.8.0 (build 14)"
+  },
+  {
+   "build": 15,
+   "version": "0.8.1",
+   "date": "2026-10-25",
+   "release": null,
+   "changes": "Versione 0.8.1 (build 15)"
+  },
+  {
+   "build": 16,
+   "version": "0.8.2",
+   "date": "2026-10-25",
+   "release": null,
+   "changes": "Versione 0.8.2 (build 16)"
+  },
+  {
+   "build": 17,
+   "version": "0.8.3",
+   "date": "2026-10-25",
+   "release": null,
+   "changes": "Versione 0.8.3 (build 17)"
+  },
+  {
+   "build": 18,
+   "version": "0.8.4",
+   "date": "2026-10-25",
+   "release": null,
+   "changes": "Versione 0.8.4 (build 18)"
+  },
+  {
+   "build": 19,
+   "version": "0.8.5",
+   "date": "2026-10-25",
+   "release": null,
+   "changes": "Versione 0.8.5 (build 19)"
+  },
+  {
+   "build": 20,
+   "version": "0.8.6",
+   "date": "2026-10-25",
+   "release": null,
+   "changes": "Versione 0.8.6 (build 20)"
+  },
+  {
+   "build": 21,
+   "version": "0.8.7",
+   "date": "2026-10-25",
+   "release": null,
+   "changes": "Versione 0.8.7 (build 21)"
+  },
+  {
+   "build": 22,
+   "version": "0.8.8",
+   "date": "2026-10-27",
+   "release": null,
+   "changes": "Versione 0.8.8 (build 22)"
+  },
+  {
+   "build": 23,
+   "version": "0.8.9",
+   "date": "2026-10-27",
+   "release": null,
+   "changes": "Versione 0.8.9 (build 23)"
+  },
+  {
+   "build": 24,
+   "version": "0.9.0",
+   "date": "2026-10-31",
+   "release": null,
+   "changes": "Versione 0.9.0 (build 24)"
+  },
+  {
+   "build": 25,
+   "version": "0.9.1",
+   "date": "2026-10-31",
+   "release": null,
+   "changes": "Versione 0.9.1 (build 25)"
+  },
+  {
+   "build": 26,
+   "version": "0.9.1",
+   "date": "2026-11-01",
+   "release": null,
+   "changes": "Build 26: 0.9.1 con N6 e N7"
+  },
+  {
+   "build": 27,
+   "version": "0.9.2",
+   "date": "2026-11-01",
+   "release": null,
+   "changes": "Versione 0.9.2 (27)"
+  },
+  {
+   "build": 28,
+   "version": "0.9.2",
+   "date": "2026-11-01",
+   "release": null,
+   "changes": "Build 28"
+  },
+  {
+   "build": 29,
+   "version": "0.9.3",
+   "date": "2026-11-01",
+   "release": null,
+   "changes": "Versione 0.9.3 (29)"
+  },
+  {
+   "build": 30,
+   "version": "0.9.3",
+   "date": "2026-11-01",
+   "release": null,
+   "changes": "Build 30"
+  },
+  {
+   "build": 31,
+   "version": "0.9.4",
+   "date": "2026-11-01",
+   "release": null,
+   "changes": "Allineamento a funzioni-0.9.3 (8befc28); Rondelle 0.9.4 (build 31)"
+  },
+  {
+   "build": 32,
+   "version": "0.9.5",
+   "date": "2026-11-01",
+   "release": null,
+   "changes": "Versione 0.9.5 (32)"
+  },
+  {
+   "build": 33,
+   "version": "0.9.6",
+   "date": "2026-11-01",
+   "release": null,
+   "changes": "Ruota ridisegnata: cinque forme degli spicchi, voce scelta che esce dall'anello, pallino, apertura in sequenza; Rondelle 0.9.6 (build 33)"
+  },
+  {
+   "build": 34,
+   "version": "0.9.6.5",
+   "date": "2026-11-02",
+   "release": null,
+   "changes": "Versione 0.9.6.5 (34)"
+  },
+  {
+   "build": 35,
+   "version": "0.9.6.6",
+   "date": "2026-11-02",
+   "release": "private",
+   "changes": "Forma: l'anteprima cambia subito; vetro davvero visibile (spicchi velati con bordo sottile, tinta più leggera); Rondelle 0.9.6.6 (build 35)"
+  },
+  {
+   "build": 36,
+   "version": "0.9.7",
+   "date": "2026-11-02",
+   "release": null,
+   "changes": "Versione 0.9.7 (36)"
+  },
+  {
+   "build": 37,
+   "version": "0.9.6.7",
+   "date": "2026-11-02",
+   "release": null,
+   "changes": "Versione 0.9.6.7 (37)"
+  },
+  {
+   "build": 38,
+   "version": "0.9.6.8",
+   "date": "2026-11-02",
+   "release": null,
+   "changes": "Versione 0.9.6.8 (38)"
+  },
+  {
+   "build": 39,
+   "version": "0.9.7.0",
+   "date": "2026-11-02",
+   "release": "private",
+   "changes": "Form: identificativo nuovo del servizio; le prove raggiungono il servizio senza spedire; versione 0.9.7.0 (39)"
+  },
+  {
+   "build": 40,
+   "version": "0.9.7.5",
+   "date": "2026-11-02",
+   "release": null,
+   "changes": "Versione 0.9.7.5 (40)"
+  },
+  {
+   "build": 41,
+   "version": "0.9.7.6",
+   "date": "2026-11-02",
+   "release": "private",
+   "changes": "Versione 0.9.7.6 (41)"
+  },
+  {
+   "build": 42,
+   "version": "0.9.8",
+   "date": "2026-11-02",
+   "release": null,
+   "changes": "Versione 0.9.8 (42)"
+  },
+  {
+   "build": 43,
+   "version": "0.9.8.5",
+   "date": "2026-11-03",
+   "release": null,
+   "changes": "Versione 0.9.8.5 (43)"
+  },
+  {
+   "build": 44,
+   "version": "1.0",
+   "date": "2026-11-03",
+   "release": "public",
+   "changes": "Versione 1.0 (44)"
+  },
+  {
+   "build": 45,
+   "version": "1.0.1",
+   "date": "2026-11-03",
+   "release": "public",
+   "changes": "Versione 1.0.1 (45): icona chiara con il Mac in tema chiaro (fondo carta, rondella nera, punto verde) nel Dock, in Impostazioni e in «Informazioni su», nera con il tema scuro; seconda animazione di fine lavoro «Cerchio che si completa»; prove --test-dock-icon (nella suite) e --animation-frames"
+  },
+  {
+   "build": 46,
+   "version": "1.0.2",
+   "date": "2026-11-03",
+   "release": "public",
+   "changes": "Versione 1.0.2 (46): descrizione al centro della ruota per ogni voce (32 mancavano su 101: Condividi, Taglia, Metadati, OCR, Traduci…), cercata prima per id così «Ruota» di una foto non dice più «Tutte le pagine del PDF» e «Unisci» dei video non parla di PDF; app aggiunte a Condividi: «Manda i file a …»; prova --test-wheel-hints (italiano e francese) nella suite"
+  },
+  {
+   "build": 47,
+   "version": "1.0.3",
+   "date": "2026-11-07",
+   "release": "public",
+   "changes": "Rondelle 1.0.3 (47): link to the website in About and in the About window"
+  },
+  {
+   "build": 48,
+   "version": "1.0.4",
+   "date": "2026-11-08",
+   "release": null,
+   "changes": "Versione 1.0.4 (48)"
+  },
+  {
+   "build": 49,
+   "version": "1.0.5",
+   "date": "2026-11-08",
+   "release": "public",
+   "changes": "Rondelle 1.0.5 (49): link to the website in About and in the About window (from 1.0.3), on top of 1.0.4"
+  },
+  {
+   "build": 50,
+   "version": "1.0.6",
+   "date": "2026-11-08",
+   "release": "public",
+   "changes": "Rondelle 1.0.6 (50)"
+  },
+  {
+   "build": 51,
+   "version": "1.0.7",
+   "date": "2026-11-09",
+   "release": "public",
+   "changes": "Rondelle 1.0.7 (51)"
+  },
+  {
+   "build": 52,
+   "version": "1.0.8",
+   "date": "2026-11-09",
+   "release": "public",
+   "changes": "Rondelle 1.0.8 (52): Pages si legge e si converte in PDF, DOCX, RTF, ODT, HTML e TXT (testo e stili del corpo: dimensioni, grassetto, corsivo, elenchi); la dimensione conta solo testo e stili, non le immagini. Tabella formati, opzioni delle conversioni (immagini da PPTX), README, sito e traduzioni aggiornati per Pages e PPTX; checklist docs/ADDING-A-FORMAT.md. Prova --test-pages-read nella suite"
+  },
+  {
+   "build": 53,
+   "version": "1.0.9",
+   "date": "2026-11-09",
+   "release": null,
+   "changes": "Rondelle 1.0.9 (53): Keynote e Numbers si leggono e si scrivono (PPTX e Keynote, Excel e Numbers, in entrambe le direzioni); provati a mano in Keynote e Numbers con file di due diapositive e di una piccola tabella"
+  },
+  {
+   "build": 54,
+   "version": "1.0.10",
+   "date": "2026-11-10",
+   "release": null,
+   "changes": "Rondelle 1.0.10 (54): Keynote con corpo e immagini, Numbers con tabelle alte e più fogli; provati a mano in Keynote e Numbers"
+  },
+  {
+   "build": 55,
+   "version": "1.0.11",
+   "date": "2026-11-10",
+   "release": null,
+   "changes": "Rondelle 1.0.11 (55): Numbers con più fogli in un solo file; provato a mano con 3 e 14 fogli"
+  },
+  {
+   "build": 56,
+   "version": "1.0.11.1",
+   "date": "2026-11-10",
+   "release": null,
+   "changes": "Rondelle 1.0.11.1 (56): correzioni dell'audit 1.0.11 (tetti sui file iWork, metadati, Terminale)"
+  },
+  {
+   "build": 57,
+   "version": "1.0.11.2",
+   "date": "2026-11-10",
+   "release": null,
+   "changes": "Rondelle 1.0.11.2 (57): correzioni dell'audit 1.0.11.1 (immagini dei PPTX, tetto dello scrittore Numbers, customXml in «Rimuovi metadati»)"
+  },
+  {
+   "build": 58,
+   "version": "1.0.12",
+   "date": "2026-11-10",
+   "release": null,
+   "changes": "Rondelle 1.0.12 (58): nel tutorial trascinare la foto non sposta più la finestra né la affianca al bordo dello schermo"
+  },
+  {
+   "build": 59,
+   "version": "1.0.13",
+   "date": "2026-11-11",
+   "release": null,
+   "changes": "Rondelle 1.0.13 (59): tutorial in 4 pagine con la demo che parte da sola solo se la scena resta ferma, il permesso della cartella Inizio come pulsante principale, l'avviso sul testo nascosto dei PDF al momento di leggerlo o tradurlo"
+  },
+  {
+   "build": 60,
+   "version": "1.0.14",
+   "date": "2026-11-11",
+   "release": null,
+   "changes": "Rondelle 1.0.14 (60)"
+  },
+  {
+   "build": 61,
+   "version": "1.1",
+   "date": "2026-11-11",
+   "release": "public",
+   "changes": "Rondelle 1.1 (61)"
+  },
+  {
+   "build": 62,
+   "version": "1.1.1",
+   "date": "2026-11-11",
+   "release": "public",
+   "changes": "Rondelle 1.1.1 (62)"
+  },
+  {
+   "build": 63,
+   "version": "1.1.2",
+   "date": "2026-11-14",
+   "release": null,
+   "changes": "PDF → Pages: la ruota del PDF offre Pages (solo con Pages installato): il testo del PDF, con lo stesso lettore di DOCX e RTF; un PDF scansionato non ha testo da prendere. Prova nella suite funzionale, README, versione 1.1.2 (63)"
+  },
+  {
+   "build": 64,
+   "version": "1.1.3",
+   "date": "2026-11-30",
+   "release": null,
+   "changes": "Rondelle 1.1.3 (64)"
+  },
+  {
+   "build": 65,
+   "version": "1.1.4",
+   "date": "2026-12-08",
+   "release": null,
+   "changes": "Versioning: three-number version shown everywhere (1.1.4), one build count since build 1 (65) shown only in GitHub releases and the site"
+  },
+  {
+   "build": 66,
+   "version": "1.1.4",
+   "date": "2026-12-08",
+   "release": null,
+   "changes": "Unione di pages-formattazione: PDF → Pages con o senza formattazione, Rondelle 1.1.4 (66)"
+  },
+  {
+   "build": 67,
+   "version": "1.1.4",
+   "date": "2026-12-08",
+   "release": "public",
+   "changes": "Rondelle 1.1.4 build 67: Traduci C4 and «Più PDF» on top of build 66, the build published on GitHub; build_history.py names a released build by its number from 1.1.4"
+  }
+ ]
+}

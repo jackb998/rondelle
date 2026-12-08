@@ -33,6 +33,11 @@ w.writeframes(b''.join(struct.pack('<hh', int(6000 * math.sin(2 * math.pi * 330 
 w.close()" && afconvert -f AIFF -d BEI16 voce.wav voce.aiff && rm voce.wav
   python3 -I $ROOT/Tests/security/lib/mkdng.py foto.dng 1200 800   # a camera RAW
   python3 -I -c "
+import wave, random, struct
+random.seed(7); w = wave.open('rumore.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100)
+w.writeframes(b''.join(struct.pack('<hh', random.randint(-9000, 9000), random.randint(-9000, 9000)) for i in range(44100 * 4)))
+w.close()"   # noise, as hard to compress as music: «Comprimi» and «Comprimi +» differ on it
+  python3 -I -c "
 import struct, zlib
 def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
 text = b'Description\\0' + (b'riga\\x07\\x1b[31m\\n' * 2000)
@@ -102,6 +107,7 @@ package('autore.xlsx', 'xl/workbook.xml', '<Override PartName=\"/xl/workbook.xml
 open('provenienza.hex', 'w').write(plistlib.dumps(['https://example.com/autore.docx', 'https://example.com/'], fmt=plistlib.FMT_BINARY).hex())"
   for f in autore.docx autore.xlsx; do xattr -wx com.apple.metadata:kMDItemWhereFroms $(<provenienza.hex) $f; xattr -w com.apple.quarantine "0083;65000000;Safari;" $f; done; rm provenienza.hex   # downloaded from a site
   swiftc -O $ROOT/Tests/security/lib/genvid.swift -o $W/genvid 2>/dev/null && $W/genvid clip.mov >/dev/null
+  swiftc -O $ROOT/Tests/security/lib/genvideos.swift -o $W/genvideos 2>/dev/null && $W/genvideos . >/dev/null
   touch done
 fi
 
@@ -135,6 +141,11 @@ if [[ -d /Applications/Pages.app || -d "/Applications/Pages Creator Studio.app" 
   r --test-pages-read lettera.pages "Seconda riga"
   [[ $last == testo=si* ]] || { ok=$((ok - 1)); ko=$((ko + 1)); print -r -- "FAIL leggi Pages :: $last" }
   for t in PDF DOCX RTF ODT HTML TXT; do r --run $t lettera.pages; done
+  # A PDF with text into a Pages file, read back with the same reader.
+  cp lettera.pdf dapdf.pdf; r --run Pages dapdf.pdf; r --test-pages-read dapdf.pages "Seconda riga"
+  [[ $last == testo=si* ]] || { ok=$((ok - 1)); ko=$((ko + 1)); print -r -- "FAIL PDF -> Pages :: $last" }
+  cp lettera.pdf liscio.pdf; r --run "Pages senza formattazione" liscio.pdf; r --test-pages-read liscio.pages "Seconda riga"
+  [[ $last == testo=si* && $last == *grassetti=0* ]] || { ok=$((ok - 1)); ko=$((ko + 1)); print -r -- "FAIL PDF -> Pages senza formattazione :: $last" }
 fi
 # PowerPoint: a made-up deck (master, layout, title and body that inherit, bullets, picture, table, group, notes) to PDF,
 # images and text; then a PDF and images into decks of one picture per slide, read back with the same reader.
@@ -176,8 +187,11 @@ print "== archivi"; r --run TAR.GZ cartella; r --run Estrai cartella.tar.gz
 print "== immagini"; r --run --tools Ruota foto.heic; r --run --tools Specchio foto.heic; r --run --tools Sfondo foto.heic
 r --run --tools "A sinistra" foto.heic; r --run --tools "180°" foto.heic; r --run --tools "Specchio verticale" foto.heic; r --test-rotations
 mkdir -p lay; r --layouts lay 4:5 foto.heic sonoma.heic qr.png
+r --test-layout-zoom $W/layout-zoom   # zoom, drag, whole photo, rotation, clicks, preview = saved file
 RONDELLE_VALUE="0,5" r --run --tools "Peso…" sonoma.heic
 RONDELLE_VALUE="1" r --run --tools "Peso…" doc.pdf
+r --test-compress-plus sonoma.heic qr.png doc.pdf clip.mov rumore.wav
+r --test-pdf-extract; r --test-pdf-parts; r --test-organize-parts; RONDELLE_VALUE="1" r --run --tools "Dividi in parti" doc.pdf; refused 'non indica parti valide' --run --tools "Dividi in parti" doc.pdf; RONDELLE_VALUE="1" r --run --tools "Estrai pagine" doc.pdf; refused 'non indica pagine valide' --run --tools "Estrai pagine" doc.pdf
 print "== video"; r --run GIF clip.mov; r --run --tools "2×" clip.mov; r --run --tools Unisci clip.mov "clip (2x).mp4"
 print "== fogli di calcolo"; r --run XLSX tabella.csv; r --run ODS tabella.xlsx; r --run CSV tabella.ods; r --run PDF tabella.xlsx
 # Numbers: a table made by Rondelle from the empty template of the installed Numbers (the cells and their strings), read back
@@ -202,7 +216,7 @@ c = wb.create_sheet('Terzo'); c.append(['x', 'y']); wb.save('multi.xlsx')"
   # Beyond 65 536 rows: refused with a message.
   python3 -I -c "print('\n'.join('a,%d' % i for i in range(70000)))" > altissima.csv; refused 'al massimo 65536 righe' --run Numbers altissima.csv
 fi
-print "== ruota"; r --test-wheel-hit; r --test-wheel-motion foto.heic; r --test-wheel-keys foto.heic; r --test-wheel-switch; r --test-wheel-behind foto.heic; r --test-tutorial; RONDELLE_RESOURCES=$ROOT/Resources RONDELLE_LANG=en r --test-tutorial; RONDELLE_RESOURCES=$ROOT/Resources RONDELLE_LANG=fr r --test-tutorial; r --test-sidebar-motion; RONDELLE_RESOURCES=$ROOT/Resources r --test-dock-icon; r --test-wheel-hints; RONDELLE_RESOURCES=$ROOT/Resources RONDELLE_LANG=fr r --test-wheel-hints; r --test-wheel-labels; RONDELLE_RESOURCES=$ROOT/Resources RONDELLE_LANG=en r --test-wheel-labels; RONDELLE_RESOURCES=$ROOT/Resources RONDELLE_LANG=fr r --test-wheel-labels; r --test-support-link; r --test-share-picker foto.heic
+print "== ruota"; r --test-wheel-hit; r --test-wheel-motion foto.heic; r --test-fluid foto.heic; r --test-wheel-keys foto.heic; r --test-wheel-switch; r --test-wheel-behind foto.heic; r --test-tutorial; RONDELLE_RESOURCES=$ROOT/Resources RONDELLE_LANG=en r --test-tutorial; RONDELLE_RESOURCES=$ROOT/Resources RONDELLE_LANG=fr r --test-tutorial; r --test-sidebar-motion; r --test-sidebar-pin; r --test-result-visible .; r --test-settings-search $ROOT/Sources/Rondelle; r --test-settings-panes; RONDELLE_RESOURCES=$ROOT/Resources r --test-dock-icon; r --test-wheel-order; r --test-wheel-hints; RONDELLE_RESOURCES=$ROOT/Resources RONDELLE_LANG=fr r --test-wheel-hints; r --test-wheel-labels; RONDELLE_RESOURCES=$ROOT/Resources RONDELLE_LANG=en r --test-wheel-labels; RONDELLE_RESOURCES=$ROOT/Resources RONDELLE_LANG=fr r --test-wheel-labels; r --test-support-link; r --test-share-picker foto.heic; r --test-progress-panel
 print "== metadati"; r --test-metadata foto.heic doc.pdf clip.mov voce.aiff lungo.png
 r --test-metadata lettera.docx tabella.xlsx nota.txt sub.srt cartella cartella.tar.gz autore.docx autore.xlsx
 r --test-office-metadata autore.docx autore.xlsx; r --run --tools Metadati autore.docx; r --run --tools Metadati autore.xlsx
@@ -210,6 +224,19 @@ r --test-metadata-search foto.heic autore.docx nota.txt
 # RAW: read like any photo; what keeps the source format comes out as JPG (a RAW can't be written).
 rx() { local ext=$1; shift; local before=$ko; r "$@"; (( ko == before )) && [[ ${last:e} != $ext ]] && { ok=$((ok - 1)); ko=$((ko + 1)); print -r -- "FAIL $* :: ${last:t} non è .$ext" } }
 print "== RAW"; rx jpg --run JPG foto.dng; rx jpg --run --tools Ruota foto.dng; rx jpg --run --tools Metadati foto.dng; rx jpg --run --tools 1920px foto.dng
-print "== audio"; r --run --tools Normalizza voce.aiff; r --run --tools Mono voce.aiff
+print "== audio"; r --run --tools Normalizza voce.aiff; r --run --tools Mono voce.aiff; r --test-audio-channels voce.aiff; r --test-bleep voce.aiff clip.mov; r --test-visualizer voce.aiff
+print "== float"; r --test-float foto.heic doc.pdf clip.mov voce.aiff nota.txt lettera.docx
+# Other video containers (3GP, TS, MTS, M2TS, AVI) and the new targets: each output is read back (codec, a frame).
+vx() {   # vx CODEC [audio] -- ARGS: r ARGS, then the output must play with a video track in CODEC
+  local codec=$1; shift; local want=; [[ $1 == audio ]] && { want=audio; shift }; shift
+  local before=$ko; r "$@"; (( ko == before )) || return
+  local why; why=$($W/genvideos probe "$last" $codec $want 2>&1) || { ok=$((ok - 1)); ko=$((ko + 1)); print -r -- "FAIL $* :: ${last:t}: $why" }
+}
+print "== formati video"
+for v in vts.ts vcam.mts vcam2.m2ts vavi.avi vtel.3gp; do vx avc1 -- --run MP4 $v; done
+vx dmb1 -- --run MOV vavi.avi; vx avc1 -- --run M4V vts.ts; vx avc1 audio -- --run 3GP clip.mov; vx avc1 -- --run 3GP vavi.avi; vx avc1 -- --run 3GP vcam.mts
+vx apcn -- --run ProRes clip.mov; vx apcn -- --run ProRes vts.ts; vx avc1 -- --run MP4 anim.gif
+rx m4a --run M4A vtel.3gp; rx gif --run GIF vcam2.m2ts; rx png --run --tools Fotogramma vavi.avi; rx mov --run --tools Metadati vavi.avi; rx mp4 --run --tools Metadati vts.ts
+refused "non disponibile" --run 3GP vtel.3gp; refused "non disponibile" --run MP4 foto.heic
 print "Test funzionali: $ok/$((ok + ko))"
 (( ko == 0 ))

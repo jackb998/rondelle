@@ -7,10 +7,27 @@
 # Without an Apple Developer ID the app isn't notarized: macOS 15+ blocks the first opening. The image shows the
 # steps on its background and carries «Allow Opening», a script that clears the block for Rondelle only when it
 # is run in Terminal as «sh», a space and the dragged file (the image also has an «Open Terminal» shortcut); System Settings → Privacy & Security → «Open Anyway» stays the alternative.
+#
+# With an Apple Developer ID (tools/signing.sh):
+#   RONDELLE_SIGN_ID="Developer ID Application: <name> (<TEAMID>)" \
+#   RONDELLE_NOTARY_PROFILE=<profile> ./release.sh
+# signs app and image with that identity, sends the image to Apple's notary service and staples the ticket.
+# The profile is made once with: xcrun notarytool store-credentials <profile> (Apple ID, team ID and an
+# app-specific password, kept in the keychain: nothing secret in this script or in the repository).
 set -euo pipefail
 cd "$(dirname "$0")"
+source tools/signing.sh
+NOTARY_PROFILE="${RONDELLE_NOTARY_PROFILE:-}"
+if [[ -n "$NOTARY_PROFILE" && "$SIGN_ID" == "-" ]]; then
+    echo "RONDELLE_NOTARY_PROFILE needs RONDELLE_SIGN_ID (a Developer ID Application identity): Apple doesn't notarize ad-hoc signatures." >&2
+    exit 1
+fi
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+# The build number counts every build since the first one (docs/VERSIONING.md). It goes only in the GitHub release
+# history and on the site, never in the app, the disk image or its name.
+BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)"
+[[ "$BUILD" == <1-> ]] || { echo "CFBundleVersion must be a whole number, the build count: $BUILD" >&2; exit 1; }
 MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' Resources/Info.plist)"
 DIST=dist
 WORK="$DIST/work"
@@ -65,7 +82,7 @@ cp -R "$INTENTS/out/Metadata.appintents" "$APP/Contents/Resources/"
 tools/add_update_check.sh "$APP" "$UC_BIN"
 tools/add_feedback_send.sh "$APP" "$FS_BIN"
 xattr -cr "$APP"
-codesign --force --options runtime --entitlements Resources/Rondelle.entitlements --sign - "$APP"
+codesign "${SIGN_ARGS[@]}" --entitlements Resources/Rondelle.entitlements "$APP"
 codesign --verify --strict --deep "$APP"
 
 # Beside the app: Applications shortcut, reading notes, the licences.
@@ -113,6 +130,16 @@ mkdir -p "$DIST"
 DMG="$DIST/Rondelle-$VERSION.dmg"
 rm -f "$DMG" "$DMG.sha256"
 hdiutil create -quiet -volname "Rondelle" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+if [[ "$SIGN_ID" != "-" ]]; then
+    codesign --force --timestamp --sign "$SIGN_ID" "$DMG"
+fi
+if [[ -n "$NOTARY_PROFILE" ]]; then
+    # Waits for Apple's answer (usually minutes). On «Invalid»: xcrun notarytool log <id> --keychain-profile <profile>
+    xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun stapler staple "$DMG"
+    xcrun stapler validate "$DMG"
+    spctl --assess --type open --context context:primary-signature --verbose "$DMG"
+fi
 HASH="$(shasum -a 256 "$DMG" | awk '{print $1}')"
 # The hash goes by another channel than the image (a message, not the same link): if the link were tampered
 # with, a hash beside it would be tampered with too.
@@ -127,3 +154,4 @@ MSG
 echo "SHA-256 $HASH (message to send separately: $DIST/Rondelle-$VERSION-hash-to-send-separately.txt)"
 rm -rf "${WORK:?}"
 echo "Creata $DMG"
+echo "GitHub release: tag v$VERSION, title «Rondelle $VERSION · build $BUILD» (distribution/release-notes-template.md)"

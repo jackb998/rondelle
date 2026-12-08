@@ -251,11 +251,12 @@ enum ImageOps {
     }
 
     /// Smaller file: lossy formats keep their type at lower quality, the rest become JPEG.
-    static func compress(_ url: URL) throws -> [URL] {
+    /// `strong` is «Comprimi +»: the same pixels at a much lower quality, where the loss shows.
+    static func compress(_ url: URL, strong: Bool = false) throws -> [URL] {
         let type = UTType(filenameExtension: url.pathExtension.lowercased())
         let lossy: [UTType] = [.jpeg, .heic, .webP]
         let keep = type.map { t in lossy.contains { t.conforms(to: $0) } } ?? false
-        let outs = try process(url, to: keep ? type : .jpeg, quality: 0.6, suffix: "compressa")
+        let outs = try process(url, to: keep ? type : .jpeg, quality: strong ? 0.35 : 0.6, suffix: strong ? "molto compressa" : "compressa")
         if let out = outs.first, keep, FileNaming.fileSize(out) >= FileNaming.fileSize(url) {
             try? FileManager.default.removeItem(at: out)
             throw OpError.notSmaller

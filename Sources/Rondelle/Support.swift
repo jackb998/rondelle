@@ -364,6 +364,17 @@ enum FileNaming {
             try? FileManager.default.removeItem(at: temp)
             throw OpError.failed(L("salvataggio di %@", final.lastPathComponent))
         }
+        show(final)
+    }
+
+    /// The scratch name starts with a dot, and what writes it (AVFoundation, a synced folder such as an iCloud
+    /// Desktop) may mark such a file as hidden. The mark follows the file through the rename: the result was there
+    /// but the Desktop didn't show it. It comes off here; a result whose own name starts with a dot stays as it is.
+    static func show(_ file: URL) {
+        guard !file.lastPathComponent.hasPrefix(".") else { return }
+        var info = stat()
+        guard lstat(file.path, &info) == 0, info.st_flags & UInt32(UF_HIDDEN) != 0 else { return }
+        lchflags(file.path, info.st_flags & ~UInt32(UF_HIDDEN))
     }
 
     /// Like fileExists, but a symbolic link counts as taken even when it points nowhere:

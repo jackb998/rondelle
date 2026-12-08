@@ -25,6 +25,9 @@ enum PDFToWord {
         let italic: Bool
         let underline: Bool
         let color: NSColor?
+        /// Read from a picture's pixels: stroke thickness and slant against the letters' height.
+        var stroke: CGFloat = 0
+        var slant: CGFloat = 0
         var hex: String? {
             guard let c = color?.usingColorSpace(.sRGB) else { return nil }
             let value = String(format: "%02X%02X%02X", Int(c.redComponent * 255 + 0.5), Int(c.greenComponent * 255 + 0.5), Int(c.blueComponent * 255 + 0.5))
@@ -39,9 +42,49 @@ enum PDFToWord {
         var right: CGFloat
         var top: CGFloat
         var bottom: CGFloat
+        /// Something drawn just before it (an icon, a check mark in a picture): it opens an item.
+        var marked = false
+        /// The right edge of a coloured box it sits in (a label in a picture): its text stays inside.
+        var edge: CGFloat?
+        /// Where its letters' pixels are, when that is more than its line (a slash going below it): what is painted out.
+        var ink: CGRect?
+        /// Its characters in the page's text, and the gaps between its words wider than a space (a table's cells set
+        /// close together): known only for lines measured character by character (see `columns`).
+        var characters: NSRange?
+        var gaps: [Gap] = []
+        /// Cut from the piece on its left at a gap the rows around it have too (a table's cell): never joined back.
+        var apart = false
+        /// A table's cell cut from its row: its translation gets smaller to stay on its line, never onto a second.
+        var cell = false
+        /// A sign drawn just before it on the page (a legend's coloured square, a drawn bullet): it starts an item.
+        var sign = false
+        /// A formula editor's line, its box made its letters' (see `PDFLayoutTranslate.flatten`).
+        var flat = false
+        /// A picture set in its line follows it (see `PDFLayoutTranslate.joins`).
+        var pictured = false
+        /// Followed on its row by a cell of figures (a table's label): see `blocks`.
+        var tabled = false
+        /// What the page draws it in, piece by piece (known only where «Traduci» reads the page, see `readLooks`).
+        var looks: [Look] = []
+        /// Its characters in the page's text, and which of them the page draws alike (as `looks`; empty if not known).
+        var span: NSRange?
+        var pieces: [Piece] = []
+        #if DEBUG
+        /// Gaps of a table's row left uncut (the rule switched off): counted by the layout check.
+        var uncut: [String] = []
+        #endif
         var size: CGFloat { runs.map(\.size).max() ?? 12 }
         var text: String { runs.map(\.text).joined() }
     }
+
+    /// A piece of a line as the page draws it: its size, its style and how many letters it has.
+    struct Look { let size: CGFloat; let bold: Bool; let slanted: Bool; let count: Int; var font = ""; var x: CGFloat = 0; var letters = 1 }
+
+    /// Characters of a text the page draws alike: in one font and colour.
+    struct Piece { var range: Range<Int>; var font: String; var size: CGFloat; var color: NSColor? }
+
+    /// A gap between two words of a line, in points, and where the word after it starts in the page's text.
+    struct Gap { var from: CGFloat; var to: CGFloat; var at: Int }
 
     enum Alignment { case left, center, right, justified }
 
@@ -102,11 +145,12 @@ enum PDFToWord {
         return result
     }
 
-    private static func segments(of page: PDFPage) -> (items: [Segment], size: CGSize) {
+    static func segments(of page: PDFPage) -> (items: [Segment], size: CGSize) {
         let bounds = page.bounds(for: .cropBox)
         let transform = page.transform(for: .cropBox)
         let shown = bounds.applying(transform)
         var items: [Segment] = []
+        let chars = page.string as NSString?
         for line in page.selection(for: bounds)?.selectionsByLine() ?? [] {
             guard let text = line.attributedString else { continue }
             let pieces = runs(of: text)
@@ -114,47 +158,231 @@ enum PDFToWord {
             let rect = line.bounds(for: page).applying(transform)
             let whole = Segment(runs: pieces, x: rect.minX - shown.minX, right: rect.maxX - shown.minX,
                                 top: shown.maxY - rect.maxY, bottom: shown.maxY - rect.minY)
-            items += columns(of: whole, line: line, text: text, page: page, transform: transform, left: shown.minX)
+            items += columns(of: whole, line: line, text: text, page: page, transform: transform, left: shown.minX, chars: chars)
         }
         return (items, shown.size)
     }
 
+    /// A table's row PDFKit gives as one line with its cells set close («Mean SD Min», «Pied Temps de marche [h]»,
+    /// a long label and its figures): cut at a gap between words wider than a space where the rows just above and
+    /// below are empty too and have text on both sides of it (the table's columns). A paragraph's spaces are
+    /// narrower, and the lines around it have letters there. `cut` false only counts the gaps (layout check).
+    static func cells(_ items: [Segment], page: PDFPage, cut: Bool = true) -> [Segment] {
+        let rows = Self.rows(items, joining: false)
+        let chars = page.string as NSString?
+        let letters = { (w: String) in w.contains(where: \.isLetter) }
+        // The words on each side of a gap.
+        func words(_ g: Gap, of s: Segment) -> (String, String) {
+            guard let chars, let range = s.characters, range.upperBound <= chars.length else { return ("", "") }
+            let line = chars.substring(with: range) as NSString
+            let at = max(0, min(line.length, g.at - range.location))
+            return (line.substring(to: at).split(whereSeparator: \.isWhitespace).last.map(String.init) ?? "",
+                    line.substring(from: at).split(whereSeparator: \.isWhitespace).first.map(String.init) ?? "")
+        }
+        // Most spaces between words a little wide on a long line: a font of fixed width (a listing, whose lines line
+        // up their spaces) or a stretched line, not a table's row (whose gaps are wider still).
+        func listing(_ s: Segment) -> Bool {
+            guard !s.gaps.isEmpty, let chars, let range = s.characters, range.upperBound <= chars.length else { return false }
+            let tokens = chars.substring(with: range).split(whereSeparator: \.isWhitespace).map(String.init)
+            let pairs = zip(tokens, tokens.dropFirst()).filter { letters($0.0) && letters($0.1) }.count
+            let wide = s.gaps.filter { let (a, b) = words($0, of: s); return letters(a) && letters(b) }.map { $0.to - $0.from }.sorted()
+            return pairs >= 5 && wide.count * 10 >= pairs * 6 && wide[wide.count / 2] < s.size * 0.9
+        }
+        var result: [Segment] = []
+        for (r, row) in rows.enumerated() {
+            for s in row {
+                guard !s.gaps.isEmpty, let range = s.characters, !listing(s) else { result.append(s); continue }
+                let middle = (s.top + s.bottom) / 2
+                func center(_ row: [Segment]) -> CGFloat { row.map { ($0.top + $0.bottom) / 2 }.reduce(0, +) / CGFloat(row.count) }
+                let near = { (k: Int) in abs(center(rows[k]) - middle) <= s.size * 4 }
+                let above = (0..<r).reversed().prefix { near($0) }.prefix(2)
+                let below = ((r + 1)..<rows.count).prefix { near($0) }.prefix(2)
+                let around = Array(above) + Array(below)
+                let cuts = s.gaps.filter { g in
+                    // (Not a contents entry's page number after its leader dots.)
+                    let before = words(g, of: s).0
+                    guard g.to - g.from >= s.size * 0.4, !before.hasSuffix(".."), !before.hasSuffix("…"), before != "." else { return false }
+                    let m = (g.from + g.to) / 2, w = s.size * 0.1
+                    let agree = around.filter { k in
+                        let other = rows[k]
+                        // Text on both sides of the gap, under the line's own span.
+                        guard other.contains(where: { $0.x < m && $0.right > s.x - s.size }),
+                              other.contains(where: { $0.right > m && $0.x < s.right + s.size }) else { return false }
+                        // Nothing there: no piece across it, or a piece with a wide gap of its own across it (not a
+                        // listing's space).
+                        return !other.contains { o in
+                            o.x < m + w && o.right > m - w && (!o.gaps.contains { $0.from <= m - w && $0.to >= m + w } || listing(o))
+                        }
+                    }
+                    return agree.count >= 2
+                }
+                guard !cuts.isEmpty else { result.append(s); continue }
+                guard cut else {
+                    var counted = s
+                    #if DEBUG
+                    counted.uncut = cuts.map { g in "«\(s.text.prefix(30))» x\(Int(g.from))-\(Int(g.to))" }
+                    #endif
+                    result.append(counted)
+                    continue
+                }
+                var start = range.location, x = s.x
+                for (n, g) in (cuts + [Gap(from: s.right, to: s.right, at: range.upperBound)]).enumerated() {
+                    guard g.at > start, let selected = page.selection(for: NSRange(location: start, length: g.at - start))?.attributedString else { continue }
+                    let found = runs(of: selected)
+                    if !found.isEmpty, !found.allSatisfy({ $0.text.allSatisfy(\.isWhitespace) }) {
+                        var piece = Segment(runs: found, x: x, right: g.from, top: s.top, bottom: s.bottom, marked: n == 0 && s.marked, edge: s.edge)
+                        piece.characters = NSRange(location: start, length: g.at - start)
+                        piece.span = piece.characters
+                        piece.gaps = s.gaps.filter { $0.at > start && $0.at < g.at }
+                        piece.apart = n > 0 || s.apart
+                        piece.cell = true
+                        result.append(piece)
+                    }
+                    start = g.at
+                    x = g.to
+                }
+            }
+        }
+        return result
+    }
+
     /// PDFKit gives a table's row as one line: «Voce   100   200». Gaps wider than a line and a half separate its columns.
     /// Characters are measured only on lines wider than their text would be, so ordinary text costs nothing here.
-    private static func columns(of whole: Segment, line: PDFSelection, text: NSAttributedString, page: PDFPage, transform: CGAffineTransform, left: CGFloat) -> [Segment] {
-        guard line.numberOfTextRanges(on: page) == 1 else { return [whole] }
+    private static func columns(of whole: Segment, line: PDFSelection, text: NSAttributedString, page: PDFPage, transform: CGAffineTransform, left: CGFloat,
+                                chars: NSString?) -> [Segment] {
+        let count = line.numberOfTextRanges(on: page)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["RONDELLE_SEG_TRACE"] != nil {
+            let r0 = line.range(at: 0, on: page)
+            fputs("riga «\(text.string.prefix(30))» ranges \(count) len \(r0.length) loc \(r0.location) w \(Int(whole.right - whole.x)) sizes \(whole.runs.map(\.size))\n", stderr)
+        }
+        #endif
+        // Pieces of text far apart in the page's drawing that PDFKit puts on one line (a figure's label on the left
+        // page, a sentence on the right one): each piece on its own, at its own place, then cut at its gaps as below.
+        if count > 1 {
+            var result: [Segment] = []
+            for r in 0..<count {
+                let characters = line.range(at: r, on: page)
+                guard characters.location != NSNotFound, characters.length > 0, let selection = page.selection(for: characters),
+                      let selected = selection.attributedString else { continue }
+                let found = runs(of: selected)
+                guard !found.isEmpty, !found.allSatisfy({ $0.text.allSatisfy(\.isWhitespace) }) else { continue }
+                let rect = selection.bounds(for: page).applying(transform)
+                // `whole.top` is the page's top less the line's top: the same measure for the piece.
+                let top = whole.top + line.bounds(for: page).applying(transform).maxY - rect.maxY
+                let piece = Segment(runs: found, x: rect.minX - left, right: rect.maxX - left, top: top, bottom: top + rect.height)
+                if selection.numberOfTextRanges(on: page) == 1 {
+                    result += columns(of: piece, line: selection, text: selected, page: page, transform: transform, left: left, chars: chars)
+                } else {
+                    result.append(piece)
+                }
+            }
+            return result.isEmpty ? [whole] : result
+        }
         let characters = line.range(at: 0, on: page)
-        guard characters.location != NSNotFound, characters.length > 2,
-              (whole.right - whole.x) / CGFloat(characters.length) > whole.size * 0.55 else { return [whole] }
+        var whole = whole
+        whole.span = characters
+        // Two lines PDFKit gives as one (a sentence going on below): taller than two of its lines. Each line apart.
+        let tall = whole.bottom - whole.top > whole.size * 2.2
+        // Against the smallest letters on the line: a large figure beside small text makes the line look full.
+        let spread = (whole.right - whole.x) / CGFloat(max(1, characters.length)) / (whole.runs.map(\.size).min() ?? whole.size)
+        // Cut at wide gaps on lines wider than their text. Lines a little less wide (a table's row with a long label)
+        // are only measured: the gaps between their words are noted, for `cells`.
+        let wide = tall || spread > 0.55
+        guard characters.location != NSNotFound, characters.length > 2, wide || spread > 0.48 else { return [whole] }
+        var gaps: [Gap] = []
+        var inkEnd: CGFloat?
+        func blank(_ i: Int) -> Bool {
+            guard let chars, i < chars.length, let c = UnicodeScalar(chars.character(at: i)) else { return false }
+            return CharacterSet.whitespacesAndNewlines.contains(c)
+        }
         var result: [Segment] = []
+        var lineOf: [Int] = []
         var start = characters.location
-        var startX = whole.x
-        var previous = page.characterBounds(at: start).applying(transform)
+        // Each character's place through a selection: `characterBounds(at:)` is off by a few characters on some PDFs.
+        // (PDFKit gives every character the whole line's height: lines it joined are told apart by going back left.)
+        func place(_ i: Int) -> CGRect { (page.selection(for: NSRange(location: i, length: 1))?.bounds(for: page) ?? .zero).applying(transform) }
+        var previous = place(start)
+        var startX = tall && previous.width > 0.01 ? previous.minX - left : whole.x
+        var farthest = previous.maxX
+        var lineNo = 0
         func piece(_ range: NSRange, x: CGFloat, right: CGFloat) {
             guard let selected = page.selection(for: range)?.attributedString else { return }
             let found = runs(of: selected)
             if !found.isEmpty, !found.allSatisfy({ $0.text.allSatisfy(\.isWhitespace) }) {
-                result.append(Segment(runs: found, x: x, right: right, top: whole.top, bottom: whole.bottom))
+                var s = Segment(runs: found, x: x, right: right, top: whole.top, bottom: whole.bottom)
+                s.characters = range
+                s.span = range
+                s.gaps = gaps.filter { $0.at > range.location && $0.at < range.upperBound }
+                result.append(s)
+                lineOf.append(lineNo)
             }
         }
+        let firstX = startX
+        var skipped = false
+        if !blank(start), previous.width > 0.01 { inkEnd = previous.maxX }
+        // The narrowest and broadest letters: all alike, the font is one of fixed width (a listing), whose spaces
+        // are as wide as its letters, and its gaps between words tell nothing.
+        var narrow = CGFloat.infinity, broad: CGFloat = 0, letters = 0
         for i in (characters.location + 1)..<(characters.location + characters.length) {
-            let bounds = page.characterBounds(at: i).applying(transform)
+            let bounds = place(i)
+            let space = blank(i)
             // A space PDFKit puts between far pieces of text spans the gap: no glyph is that wide. And some have no width.
-            guard bounds.width > 0.01, bounds.width < whole.size * 1.5 else { continue }
-            if bounds.minX - previous.maxX > whole.size * 1.5 {
-                piece(NSRange(location: start, length: i - start), x: startX, right: previous.maxX - left)
+            guard bounds.width > 0.01, bounds.width < whole.size * 1.5 else { skipped = true; continue }
+            let back = tall && bounds.minX < previous.minX - whole.size * 3
+            if wide, back || bounds.minX - previous.maxX > whole.size * 1.5 {
+                piece(NSRange(location: start, length: i - start), x: startX, right: (tall ? farthest : previous.maxX) - left)
+                if back { lineNo += 1 }
                 start = i
-                startX = bounds.minX - left
+                // The next line's first characters had no place («des» before «Échelettes»): it starts where the first did.
+                startX = back && skipped ? min(firstX, bounds.minX - left) : bounds.minX - left
+                farthest = bounds.maxX
+                inkEnd = nil
+            } else {
+                farthest = max(farthest, bounds.maxX)
+            }
+            // From the last letter to this one: a gap well over a space (a space is a quarter of the size or so).
+            if !space, let end = inkEnd, bounds.minX - end >= whole.size * 0.4 {
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["RONDELLE_SEG_TRACE"] != nil {
+                    fputs("gap «\(text.string.prefix(24))» x\(Int(end - left))-\(Int(bounds.minX - left)) em \(String(format: "%.2f", (bounds.minX - end) / whole.size))\n", stderr)
+                }
+                #endif
+                gaps.append(Gap(from: end - left, to: bounds.minX - left, at: i))
+            }
+            if !space {
+                inkEnd = bounds.maxX
+                narrow = min(narrow, bounds.width); broad = max(broad, bounds.width); letters += 1
             }
             previous = bounds
+            skipped = false
         }
-        guard !result.isEmpty else { return [whole] }
-        piece(NSRange(location: start, length: characters.upperBound - start), x: startX, right: whole.right)
+        if letters >= 8, broad - narrow < whole.size * 0.04 {
+            gaps = []
+            for k in result.indices { result[k].gaps = [] }
+        }
+        guard !result.isEmpty else {
+            var measured = whole
+            measured.characters = characters
+            measured.gaps = gaps
+            return [measured]
+        }
+        piece(NSRange(location: start, length: characters.upperBound - start), x: startX, right: tall ? farthest - left : whole.right)
+        // Lines told apart share the height PDFKit gave them all: one usual leading apart (1.2 times the size).
+        if lineNo > 0 {
+            let height = whole.bottom - whole.top
+            let pitch = min(whole.size * 1.2, height / CGFloat(lineNo + 1))
+            let one = height - pitch * CGFloat(lineNo)
+            for k in result.indices {
+                result[k].top = whole.top + pitch * CGFloat(lineOf[k])
+                result[k].bottom = result[k].top + one
+            }
+        }
         return result
     }
 
     /// Segments side by side on the same line, top to bottom.
-    private static func rows(_ segments: [Segment]) -> [[Segment]] {
+    static func rows(_ segments: [Segment], joining: Bool = true) -> [[Segment]] {
         var result: [[Segment]] = []
         for segment in segments.sorted(by: { $0.top < $1.top }) {
             let middle = (segment.top + segment.bottom) / 2
@@ -169,15 +397,24 @@ enum PDFToWord {
             // Pieces with a word's space between them are one piece.
             var joined: [Segment] = []
             for segment in row.sorted(by: { $0.x < $1.x }) {
-                if var last = joined.last, segment.x - last.right < last.size {
+                // (Not a label's pill and the text after it: read apart on purpose, each with its own letters. Nor
+                // a table's cell cut from its row.)
+                if joining, var last = joined.last, segment.x - last.right < last.size, last.edge == nil, segment.edge == nil, !segment.apart {
+                    let known = !last.pieces.isEmpty && !segment.pieces.isEmpty
                     if segment.x - last.right > last.size * 0.15, var space = last.runs.last {
                         space.text = " "
                         last.runs.append(space)
                     }
+                    let offset = last.text.count
+                    last.pieces = known ? last.pieces + segment.pieces.map { var p = $0; p.range = p.range.lowerBound + offset..<p.range.upperBound + offset; return p } : []
                     last.runs += segment.runs
                     last.right = max(last.right, segment.right)
                     last.top = min(last.top, segment.top)
                     last.bottom = max(last.bottom, segment.bottom)
+                    if let a = last.ink, let b = segment.ink { last.ink = a.union(b) }
+                    #if DEBUG
+                    last.uncut += segment.uncut
+                    #endif
                     joined[joined.count - 1] = last
                 } else {
                     joined.append(segment)
@@ -198,7 +435,7 @@ enum PDFToWord {
         return line.right + width >= limit - 2
     }
 
-    private static func startsAList(_ text: String) -> Bool {
+    static func startsAList(_ text: String) -> Bool {
         guard let first = text.first else { return false }
         if "•·‣▪◦–—-*".contains(first) { return true }
         let head = text.prefix(4)
@@ -290,7 +527,7 @@ enum PDFToWord {
 
     /// Replays what a page draws, leaving out the text: on a bitmap for what is drawn, as a list for the pictures.
     /// Bounded like every other reading of a page: `PDFTextScan.check` has already counted these operators.
-    private final class Replay {
+    final class Replay {
         struct Found { let stream: CGPDFStreamRef; let rect: CGRect }
 
         let context: CGContext
@@ -299,10 +536,64 @@ enum PDFToWord {
         var found: [Found] = []
         var invisibleText = false
         var visibleText = false
+        /// «Traduci» keeping the layout: pictures are drawn too, and what can't be redrawn faithfully is noted.
+        var drawsImages = false
+        var unsupported = false
+        /// Why, for the layout trace.
+        var reason = ""
+        #if DEBUG
+        /// Layout trace only: what the page uses that the replay doesn't follow (blend modes, alphas).
+        var notes: [String] = []
+        /// Layout check only: blends and faded groups painted plainly (with `RONDELLE_B3_OFF`), counted per page.
+        var missed: [String] = []
+        #endif
+        /// Blend modes and faded transparency groups drawn as the PDF says (switched off for measuring with
+        /// `RONDELLE_B3_OFF`, test builds only): painted plainly, a «Multiply» box hides what it should tint and a
+        /// faded group shows the shapes inside it that cover each other.
+        #if DEBUG
+        static let blendRules = ProcessInfo.processInfo.environment["RONDELLE_B3_OFF"] == nil
+        #else
+        static let blendRules = true
+        #endif
+        private static let blendModes: [String: CGBlendMode] = [
+            "Normal": .normal, "Compatible": .normal, "Multiply": .multiply, "Screen": .screen, "Overlay": .overlay, "Darken": .darken,
+            "Lighten": .lighten, "ColorDodge": .colorDodge, "ColorBurn": .colorBurn, "HardLight": .hardLight, "SoftLight": .softLight,
+            "Difference": .difference, "Exclusion": .exclusion, "Hue": .hue, "Saturation": .saturation, "Color": .color, "Luminosity": .luminosity]
+        /// The transparency groups being drawn, innermost last: whether a blend inside one comes out as in the PDF
+        /// (an isolated group blends with nothing under it, so it is drawn as a layer of its own; a non-isolated one
+        /// blends with the page, so it is drawn on it).
+        private var groups: [Bool] = []
+        /// How many saved states belong to the forms being drawn: a form's stray `Q` doesn't undo the page's.
+        private var stackFloor = 0
+        /// The text's lines (points, top left): a thin line drawn just under one, no longer than it, is its underline.
+        /// It is left out and noted, so that it can be drawn under the translated text, at that text's length.
+        var underlineSpots: [CGRect] = []
+        var underlined: Set<Int> = []
+        /// Where each line's underlines are.
+        var underlines: [Int: [CGRect]] = [:]
         private var textMode = 0
         private var depth = 0
+        /// Where each piece of text starts (points, top left, on its baseline) and in which of the PDF's fonts:
+        /// PDFKit names a font it can't load after the one it shows instead.
+        /// `angle`: how far the piece's baseline is turned on the page as it is shown (degrees, 0 for a level line).
+        /// A piece of text where it starts, in its font, at its angle, with how many bytes of codes it shows.
+        struct Shown { let point: CGPoint; let font: String; let angle: CGFloat; var count = 1; var size: CGFloat = 0; var letters = 1 }
+        var collectsText = false
+        var shown: [Shown] = []
+        private var textMatrix = CGAffineTransform.identity
+        private var lineMatrix = CGAffineTransform.identity
+        private var textLeading: CGFloat = 0
+        private var fontName = ""
+        private var fontSize: CGFloat = 0
+        /// Its letters are written with two bytes each.
+        private var fontWide = false
+        /// Optional content (layers) the document has switched off, and how deep inside it the drawing is.
+        private var hiddenGroups = Set<Int>()
+        private var marked: [Bool] = []
+        private var hiddenDepth = 0
         private var pendingClip: CGPathFillRule?
-        private struct Paint { var fillAlpha: CGFloat = 1; var strokeAlpha: CGFloat = 1; var fillSpace = Space.other; var strokeSpace = Space.other; var skipFill = false; var skipStroke = false }
+        private struct Paint { var fillAlpha: CGFloat = 1; var strokeAlpha: CGFloat = 1; var fillSpace = Space.other; var strokeSpace = Space.other; var skipFill = false; var skipStroke = false
+            var blend = CGBlendMode.normal }
         private enum Space { case pattern, tint, other }
         private var paint = Paint()
         private var saved: [Paint] = []
@@ -315,6 +606,95 @@ enum PDFToWord {
             context.scaleBy(x: scale, y: scale)
             origin = context.ctm
             context.concatenate(page.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: size), rotate: 0, preserveAspectRatio: true))
+            hiddenGroups = Self.switchedOff(page)
+        }
+
+        /// On a context of the caller's (a PDF page): the same drawing, the same coordinates.
+        init(drawingOn context: CGContext, page: CGPDFPage, size: CGSize) {
+            self.context = context
+            height = size.height
+            origin = context.ctm
+            drawsImages = true
+            context.concatenate(page.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: size), rotate: 0, preserveAspectRatio: true))
+            hiddenGroups = Self.switchedOff(page)
+        }
+
+        /// The layers the document shows switched off.
+        private static func switchedOff(_ page: CGPDFPage) -> Set<Int> {
+            var result = Set<Int>()
+            var properties: CGPDFDictionaryRef?, defaults: CGPDFDictionaryRef?, off: CGPDFArrayRef?
+            guard let catalog = page.document?.catalog, CGPDFDictionaryGetDictionary(catalog, "OCProperties", &properties), let properties,
+                  CGPDFDictionaryGetDictionary(properties, "D", &defaults), let defaults,
+                  CGPDFDictionaryGetArray(defaults, "OFF", &off), let off else { return result }
+            for i in 0..<min(CGPDFArrayGetCount(off), 10_000) {
+                var group: CGPDFDictionaryRef?
+                if CGPDFArrayGetDictionary(off, i, &group), let group { result.insert(unsafeBitCast(group, to: Int.self)) }
+            }
+            return result
+        }
+
+        /// A layer, or a set of layers shown when any of them is on.
+        private func isHidden(_ group: CGPDFDictionaryRef) -> Bool {
+            guard !hiddenGroups.isEmpty else { return false }
+            var members: CGPDFArrayRef?
+            var single: CGPDFDictionaryRef?
+            if CGPDFDictionaryGetArray(group, "OCGs", &members), let members {
+                let count = CGPDFArrayGetCount(members)
+                return count > 0 && (0..<count).allSatisfy { i in
+                    var member: CGPDFDictionaryRef?
+                    return CGPDFArrayGetDictionary(members, i, &member) && member.map { hiddenGroups.contains(unsafeBitCast($0, to: Int.self)) } == true
+                }
+            }
+            if CGPDFDictionaryGetDictionary(group, "OCGs", &single), let single { return hiddenGroups.contains(unsafeBitCast(single, to: Int.self)) }
+            return hiddenGroups.contains(unsafeBitCast(group, to: Int.self))
+        }
+
+        private func beginMarked(_ scanner: CGPDFScannerRef, withProperties: Bool) {
+            var hidden = false
+            if withProperties {
+                var object: CGPDFObjectRef?
+                var tag: UnsafePointer<CChar>?
+                if CGPDFScannerPopObject(scanner, &object), CGPDFScannerPopName(scanner, &tag), let tag, strcmp(tag, "OC") == 0, let object {
+                    var group: CGPDFDictionaryRef?
+                    var name: UnsafePointer<CChar>?
+                    if CGPDFObjectGetValue(object, .name, &name), let name,
+                       let found = CGPDFContentStreamGetResource(CGPDFScannerGetContentStream(scanner), "Properties", name) {
+                        CGPDFObjectGetValue(found, .dictionary, &group)
+                    } else {
+                        CGPDFObjectGetValue(object, .dictionary, &group)
+                    }
+                    if let group { hidden = isHidden(group) }
+                }
+            }
+            marked.append(hidden)
+            if hidden { hiddenDepth += 1 }
+        }
+
+        private func moveText(_ x: CGFloat, _ y: CGFloat) {
+            lineMatrix = CGAffineTransform(translationX: x, y: y).concatenating(lineMatrix)
+            textMatrix = lineMatrix
+        }
+
+        /// Only the start of each piece: the letters' widths aren't followed, so a piece written right after
+        /// another without moving is noted where the line started.
+        private func noteShown(count: Int) {
+            guard collectsText, !fontName.isEmpty else { return }
+            let m = textMatrix.concatenating(context.ctm).concatenating(origin.inverted())
+            let p = CGPoint.zero.applying(m)
+            // The size as drawn: the font's size times the text's own scale upward.
+            shown.append(Shown(point: CGPoint(x: p.x, y: height - p.y), font: fontName, angle: atan2(m.b, m.a) * 180 / .pi, count: max(1, count),
+                               size: fontSize * (m.c * m.c + m.d * m.d).squareRoot(), letters: max(1, fontWide ? count / 2 : count)))
+        }
+
+        private func noteText(count: Int = 1) {
+            guard hiddenDepth == 0 else { return }
+            noteShown(count: count)
+            if textMode == 3 { invisibleText = true } else { visibleText = true }
+            if textMode >= 4 { unsupported = true; reason += "clip-text " }   // text that also clips what follows
+        }
+
+        private func endMarked() {
+            if marked.popLast() == true { hiddenDepth -= 1 }
         }
 
         func run(_ page: CGPDFPage) {
@@ -339,12 +719,25 @@ enum PDFToWord {
         }
 
         private func finishPath(_ draw: CGPathDrawingMode?) {
+            if draw != nil, pendingClip == nil, !underlineSpots.isEmpty, !context.isPathEmpty {
+                let r = context.boundingBoxOfPath.applying(context.ctm.concatenating(origin.inverted()))
+                let box = CGRect(x: r.minX, y: height - r.maxY, width: r.width, height: r.height)
+                if box.height <= 1.6, box.width > 4, let line = underlineSpots.firstIndex(where: {
+                    box.minY >= $0.maxY - 2.5 && box.minY <= $0.maxY + 3 && box.minX >= $0.minX - 3 && box.maxX <= $0.maxX + 3
+                }) {
+                    underlined.insert(line)
+                    underlines[line, default: []].append(box)
+                    context.beginPath()
+                    return
+                }
+            }
             let path = pendingClip != nil ? context.path : nil
-            if let draw {
+            if let draw, hiddenDepth == 0 {
                 // What can't be painted (a pattern, a shading) is left out, not drawn in the wrong colour.
                 let even = draw == .eoFill || draw == .eoFillStroke
                 let fills = draw != .stroke && !paint.skipFill
                 let strokes = (draw == .stroke || draw == .fillStroke || draw == .eoFillStroke) && !paint.skipStroke
+                if (draw != .stroke && paint.skipFill) || (draw != .fill && draw != .eoFill && paint.skipStroke) { unsupported = true; reason += "pattern " }
                 if fills || strokes {
                     context.setAlpha(fills ? paint.fillAlpha : paint.strokeAlpha)
                     context.drawPath(using: fills && strokes ? (even ? .eoFillStroke : .fillStroke) : fills ? (even ? .eoFill : .fill) : .stroke)
@@ -421,6 +814,47 @@ enum PDFToWord {
             if CGPDFDictionaryGetNumber(state, "ca", &value) { paint.fillAlpha = value }
             if CGPDFDictionaryGetNumber(state, "CA", &value) { paint.strokeAlpha = value }
             if CGPDFDictionaryGetNumber(state, "LW", &value) { context.setLineWidth(value) }
+            #if DEBUG
+            var mode: UnsafePointer<CChar>?
+            if CGPDFDictionaryGetName(state, "BM", &mode), let mode, strcmp(mode, "Normal") != 0 { notes.append("bm:" + String(cString: mode)) }
+            if paint.fillAlpha < 1 { notes.append("ca<1") }
+            var flag: CGPDFBoolean = 0
+            if CGPDFDictionaryGetBoolean(state, "OP", &flag), flag != 0 { notes.append("OP") }
+            if CGPDFDictionaryGetBoolean(state, "op", &flag), flag != 0 { notes.append("op") }
+            var any: CGPDFObjectRef?
+            if CGPDFDictionaryGetObject(state, "SMask", &any), any != nil { var n: UnsafePointer<CChar>?; if !(CGPDFObjectGetValue(any!, .name, &n)) { notes.append("smask") } }
+            #endif
+            // A soft mask (transparency drawn through another drawing) isn't redrawn here.
+            var mask: CGPDFDictionaryRef?
+            if drawsImages, CGPDFDictionaryGetDictionary(state, "SMask", &mask) { unsupported = true; reason += "smask " }
+            guard let blend = Self.blendName(state) else { return }
+            if Self.blendRules {
+                guard let found = Self.blendModes[blend] else { unsupported = true; reason += "bm "; return }
+                context.setBlendMode(found)
+                paint.blend = found
+                // Inside a group drawn against the wrong backdrop the blend would come out wrong: a picture instead.
+                if found != .normal, groups.last == false { unsupported = true; reason += "bm-group " }
+            } else {
+                #if DEBUG
+                if Self.blendModes[blend] != .normal { missed.append("bm:" + blend) }
+                #endif
+            }
+        }
+
+        /// The blend mode a graphics state sets: a name, or a list whose first known name counts.
+        private static func blendName(_ state: CGPDFDictionaryRef) -> String? {
+            var name: UnsafePointer<CChar>?
+            if CGPDFDictionaryGetName(state, "BM", &name), let name { return String(cString: name) }
+            var list: CGPDFArrayRef?
+            guard CGPDFDictionaryGetArray(state, "BM", &list), let list else { return nil }
+            var first: String?
+            for i in 0..<min(CGPDFArrayGetCount(list), 32) where CGPDFArrayGetName(list, i, &name) {
+                guard let name else { continue }
+                let text = String(cString: name)
+                if blendModes[text] != nil { return text }
+                if first == nil { first = text }
+            }
+            return first
         }
 
         private func drawObject(_ scanner: CGPDFScannerRef) {
@@ -431,15 +865,44 @@ enum PDFToWord {
                   let object = CGPDFContentStreamGetResource(CGPDFScannerGetContentStream(scanner), "XObject", name),
                   CGPDFObjectGetValue(object, .stream, &stream), let stream,
                   let dictionary = CGPDFStreamGetDictionary(stream),
-                  CGPDFDictionaryGetName(dictionary, "Subtype", &subtype), let subtype else { return }
+                  CGPDFDictionaryGetName(dictionary, "Subtype", &subtype), let subtype, hiddenDepth == 0 else { return }
+            var group: CGPDFDictionaryRef?
+            if CGPDFDictionaryGetDictionary(dictionary, "OC", &group), let group, isHidden(group) { return }
             if strcmp(subtype, "Image") == 0 {
                 // The unit square, from the page's coordinates to the top left ones of the document.
                 let matrix = context.ctm.concatenating(origin.inverted())
                 let box = CGRect(x: 0, y: 0, width: 1, height: 1).applying(matrix)
                 found.append(Found(stream: stream, rect: CGRect(x: box.minX, y: height - box.maxY, width: box.width, height: box.height)))
+                if drawsImages {
+                    if let decoded = PDFToWord.decode(stream) {
+                        context.saveGState()
+                        context.setAlpha(paint.fillAlpha)
+                        context.interpolationQuality = .high
+                        context.draw(decoded.image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                        context.restoreGState()
+                    } else {
+                        unsupported = true; reason += "image "
+                    }
+                }
                 return
             }
             guard strcmp(subtype, "Form") == 0, depth < PDFTextScan.maxFormDepth else { return }
+            // A transparency group: faded or blended, it is so as a whole, its shapes covering each other inside it.
+            var transparency: CGPDFDictionaryRef?
+            var kind: UnsafePointer<CChar>?
+            var flag: CGPDFBoolean = 0
+            let isGroup = CGPDFDictionaryGetDictionary(dictionary, "Group", &transparency) && transparency != nil
+                && CGPDFDictionaryGetName(transparency!, "S", &kind) && kind.map { strcmp($0, "Transparency") == 0 } == true
+            let isolated = isGroup && CGPDFDictionaryGetBoolean(transparency!, "I", &flag) && flag != 0
+            let knockout = isGroup && CGPDFDictionaryGetBoolean(transparency!, "K", &flag) && flag != 0
+            let fades = paint.fillAlpha < 1 || paint.blend != .normal
+            let layer = Self.blendRules && isGroup && fades
+            #if DEBUG
+            if isGroup { notes.append("group" + (isolated ? "-I" : "") + (knockout ? "-K" : "") + (fades ? "-faded" : "")) }
+            if !Self.blendRules, isGroup, fades { missed.append("group") }
+            #endif
+            // Each shape inside drawn as if alone: not redrawn here.
+            if Self.blendRules, knockout { unsupported = true; reason += "knockout " }
             context.saveGState()
             saved.append(paint)
             var array: CGPDFArrayRef?
@@ -457,9 +920,30 @@ enum PDFToWord {
             }
             var resources: CGPDFDictionaryRef?
             CGPDFDictionaryGetDictionary(dictionary, "Resources", &resources)
+            if layer {
+                // Composited with the alpha and blend at `Do`; inside, drawn plainly from a clear backdrop.
+                context.setAlpha(paint.fillAlpha)
+                context.beginTransparencyLayer(auxiliaryInfo: nil)
+                context.saveGState()
+                context.setBlendMode(.normal)
+                paint.fillAlpha = 1
+                paint.strokeAlpha = 1
+                paint.blend = .normal
+            }
+            if Self.blendRules, isGroup { groups.append(layer == isolated) }
+            let floor = stackFloor
+            if Self.blendRules { stackFloor = saved.count }
             depth += 1
             scan(CGPDFContentStreamCreateWithStream(stream, resources ?? dictionary, CGPDFScannerGetContentStream(scanner)))
             depth -= 1
+            // States the form saved and didn't restore.
+            while Self.blendRules, saved.count > stackFloor { saved.removeLast(); context.restoreGState() }
+            stackFloor = floor
+            if Self.blendRules, isGroup { groups.removeLast() }
+            if layer {
+                context.restoreGState()
+                context.endTransparencyLayer()
+            }
             if let last = saved.popLast() { paint = last }
             context.restoreGState()
         }
@@ -471,7 +955,7 @@ enum PDFToWord {
             let table = CGPDFOperatorTableCreate()!
             func on(_ name: String, _ callback: @escaping CGPDFOperatorCallback) { CGPDFOperatorTableSetCallback(table, name, callback) }
             on("q") { _, i in let r = me(i); r.context.saveGState(); r.saved.append(r.paint) }
-            on("Q") { _, i in let r = me(i); if let last = r.saved.popLast() { r.paint = last; r.context.restoreGState() } }
+            on("Q") { _, i in let r = me(i); if r.saved.count > r.stackFloor, let last = r.saved.popLast() { r.paint = last; r.context.restoreGState() } }
             on("cm") { s, i in let r = me(i); if let v = r.numbers(s, 6) { r.context.concatenate(CGAffineTransform(a: v[0], b: v[1], c: v[2], d: v[3], tx: v[4], ty: v[5])) } }
             on("w") { s, i in let r = me(i); if let v = r.numbers(s, 1) { r.context.setLineWidth(v[0]) } }
             on("J") { s, i in let r = me(i); if let v = r.numbers(s, 1) { r.context.setLineCap(CGLineCap(rawValue: Int32(v[0])) ?? .butt) } }
@@ -520,8 +1004,58 @@ enum PDFToWord {
             on("gs") { s, i in me(i).setState(s) }
             on("Do") { s, i in me(i).drawObject(s) }
             on("Tr") { s, i in let r = me(i); if let v = r.numbers(s, 1) { r.textMode = Int(v[0]) } }
-            let shown: CGPDFOperatorCallback = { _, i in let r = me(i); if r.textMode == 3 { r.invisibleText = true } else { r.visibleText = true } }
-            for name in ["Tj", "TJ", "'", "\""] { on(name, shown) }
+            on("BT") { _, i in let r = me(i); r.textMatrix = .identity; r.lineMatrix = .identity }
+            on("Tf") { s, i in
+                let r = me(i)
+                var size: CGPDFReal = 0
+                var name: UnsafePointer<CChar>?
+                guard CGPDFScannerPopNumber(s, &size), CGPDFScannerPopName(s, &name), let name else { return }
+                r.fontSize = size
+                r.fontName = ""
+                var font: CGPDFDictionaryRef?
+                var base: UnsafePointer<CChar>?
+                if r.collectsText, let object = CGPDFContentStreamGetResource(CGPDFScannerGetContentStream(s), "Font", name),
+                   CGPDFObjectGetValue(object, .dictionary, &font), let font, CGPDFDictionaryGetName(font, "BaseFont", &base), let base {
+                    r.fontName = String(cString: base)
+                    var kind: UnsafePointer<CChar>?
+                    r.fontWide = CGPDFDictionaryGetName(font, "Subtype", &kind) && kind.map { String(cString: $0) } == "Type0"
+                }
+            }
+            on("TL") { s, i in let r = me(i); if let v = r.numbers(s, 1) { r.textLeading = v[0] } }
+            on("Td") { s, i in let r = me(i); if let v = r.numbers(s, 2) { r.moveText(v[0], v[1]) } }
+            on("TD") { s, i in let r = me(i); if let v = r.numbers(s, 2) { r.textLeading = -v[1]; r.moveText(v[0], v[1]) } }
+            on("Tm") { s, i in
+                let r = me(i)
+                if let v = r.numbers(s, 6) { r.textMatrix = CGAffineTransform(a: v[0], b: v[1], c: v[2], d: v[3], tx: v[4], ty: v[5]); r.lineMatrix = r.textMatrix }
+            }
+            on("T*") { _, i in let r = me(i); r.moveText(0, -r.textLeading) }
+            // How much each piece shows: the bytes of its strings.
+            let shownString: CGPDFOperatorCallback = { s, i in
+                var string: CGPDFStringRef?
+                me(i).noteText(count: CGPDFScannerPopString(s, &string) ? string.map(CGPDFStringGetLength) ?? 1 : 1)
+            }
+            let shownArray: CGPDFOperatorCallback = { s, i in
+                var array: CGPDFArrayRef?
+                var count = 0
+                if CGPDFScannerPopArray(s, &array), let array {
+                    for k in 0..<CGPDFArrayGetCount(array) {
+                        var string: CGPDFStringRef?
+                        if CGPDFArrayGetString(array, k, &string), let string { count += CGPDFStringGetLength(string) }
+                    }
+                }
+                me(i).noteText(count: count)
+            }
+            // Shadings and inline images aren't redrawn here.
+            on("sh") { _, i in let r = me(i); if r.hiddenDepth == 0 { r.unsupported = true; r.reason += "sh " } }
+            on("BMC") { s, i in me(i).beginMarked(s, withProperties: false) }
+            on("BDC") { s, i in me(i).beginMarked(s, withProperties: true) }
+            on("EMC") { _, i in me(i).endMarked() }
+            for name in ["BI", "EI"] { on(name) { _, i in let r = me(i); r.unsupported = true; r.reason += "inline " } }
+            on("Tj", shownString)
+            on("TJ", shownArray)
+            // These two go to the next line first.
+            on("'") { _, i in let r = me(i); r.moveText(0, -r.textLeading); r.noteText() }
+            on("\"") { _, i in let r = me(i); r.moveText(0, -r.textLeading); r.noteText() }
             return table
         }()
     }
@@ -553,7 +1087,7 @@ enum PDFToWord {
 
     /// The picture a PDF image holds. Nil when it's of a kind not read here, or can't safely be unpacked: the page's own
     /// drawing is used for that area instead.
-    private static func decode(_ stream: CGPDFStreamRef, depth: Int = 0) -> (image: CGImage, opaque: Bool)? {
+    static func decode(_ stream: CGPDFStreamRef, depth: Int = 0) -> (image: CGImage, opaque: Bool)? {
         guard let dictionary = CGPDFStreamGetDictionary(stream) else { return nil }
         var width: CGPDFInteger = 0, height: CGPDFInteger = 0
         guard CGPDFDictionaryGetInteger(dictionary, "Width", &width), CGPDFDictionaryGetInteger(dictionary, "Height", &height),

@@ -31,8 +31,11 @@ enum OptionsPanel {
         }
         panel.setFrame(frame, display: true)
         self.panel = panel
+        // It comes in as the wheel goes out, instead of popping up.
+        panel.alphaValue = Motion.enabled ? 0 : 1
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        Motion.fade(panel, to: 1)
     }
 
     static func close() {
@@ -64,7 +67,7 @@ struct OptionsView: View {
         if key.hasSuffix("px"), key != "Misura…", let px = Int(key.dropLast(2)) { return L("Lato lungo %@ pixel", px) }
         let hints = [
             "Comprimi": "Più leggero, qualità quasi uguale",
-            "Comprimi +": "Il più leggero possibile",
+            "Comprimi +": "Molto più leggero, qualità ridotta",
             "Peso…": "Scegli i MB massimi",
             "50%": "Metà larghezza e altezza",
             "Misura…": "Scegli il lato lungo in pixel",
@@ -82,7 +85,7 @@ struct OptionsView: View {
             "Unisci e dividi": "Più PDF in uno, o separa",
             "Organizza e dividi": "Riordina o separa",
             "Unisci": "Più file in uno, in ordine",
-            "Organizza": "Riordina, ruota, elimina pagine",
+            "Organizza": "Riordina, ruota, dividi in più PDF",
             "Copia testo": "Negli appunti, nessun file",
             "Testo": "In un file TXT, e negli appunti",
             "Sottotitoli": "Dal parlato, in un file SRT",
@@ -102,6 +105,8 @@ struct OptionsView: View {
             "SHA-256": "L'impronta del file, negli appunti",
             "Copia percorso": "Il percorso del file come testo",
             "Dividi": "Un PDF per pagina",
+            "Estrai pagine": "Le pagine scelte, in un PDF",
+            "Dividi in parti": "Più PDF, a gruppi di pagine",
             "ZIP protetto": "AES-256 con password",
             "Modifica": "Regola, ritaglia, annota",
             "Con formattazione": "Dove è possibile",
@@ -128,6 +133,11 @@ struct OptionsView: View {
             "group.audio": "Togli o estrai l'audio",
             "Normalizza": "Volume più alto, senza distorcere",
             "Mono": "Tutti i canali in uno",
+            "group.channels": "Mono subito, o con volumi e ascolto",
+            "Canali": "Mono o stereo, volume di ogni lato",
+            "Bleep": "Copre parole o tratti con un beep o il silenzio",
+            "Visualizzatore": "Un video MP4 con barre che si muovono con l'audio",
+            "Float": "File appuntati sullo schermo, da trascinare dove servono",
             "Apri in Pages": "Apre i file in Pages",
             "Apri in Numbers": "Apre i file in Numbers",
             "Estrai": "Tira fuori i file dall'archivio",

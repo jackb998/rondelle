@@ -1,5 +1,7 @@
-<!-- Body of each GitHub release. Replace VERSION, HASH and the changes. Upload only the .dmg as asset
-     (no .sha256 file: the hash is below), so the download is a single obvious file. -->
+<!-- Body of each GitHub release. Replace VERSION, BUILD, HASH and the changes. Upload only the .dmg as asset
+     (no .sha256 file: the hash is below), so the download is a single obvious file.
+     Release title: Rondelle VERSION · build BUILD  (tag vVERSION). The build number appears only here and on the
+     site's build history, never in the app or the .dmg name (docs/VERSIONING.md). -->
 ## ⬇ Download: **Rondelle-VERSION.dmg** (below, under *Assets*)
 
 That is the only file needed. *Source code (zip)* and *Source code (tar.gz)* are added by GitHub automatically
@@ -18,4 +20,4 @@ Already installed? Quit Rondelle and drag the new one onto Applications, replaci
 ### What's new
 - …
 
-<sub>SHA-256 of Rondelle-VERSION.dmg: `HASH`</sub>
+<sub>Rondelle VERSION · build BUILD — SHA-256 of Rondelle-VERSION.dmg: `HASH`</sub>

@@ -3,12 +3,58 @@ import Foundation
 import ImageIO
 import Vision
 
-/// A photo ready for a layout: a downscaled image plus the point to keep in frame when cropping.
+/// A photo ready for a layout: a downscaled image plus how it sits in its cell (crop, zoom, fit, rotation).
 struct LayoutPhoto {
+    static let zoomRange: ClosedRange<CGFloat> = 1...4
+
     let url: URL
     let image: CGImage
-    /// Normalised (0…1, origin bottom-left, like Core Graphics and Vision) centre of the subject.
-    let focus: CGPoint
+    /// The subject found by Vision, normalised (0…1, origin bottom-left) in the unrotated image.
+    let autoFocus: CGPoint
+    /// The point of the (rotated) image kept at the centre of the cell, normalised, origin bottom-left.
+    var focus: CGPoint
+    /// 1 = the photo just covers its cell (or just fits in it, with `fit`).
+    var zoom: CGFloat = 1
+    /// Show the whole photo, with the background colour beside it, instead of filling the cell.
+    var fit = false
+    /// Clockwise quarter turns, 0…3.
+    var quarterTurns = 0
+
+    init(url: URL, image: CGImage, focus: CGPoint) {
+        self.url = url
+        self.image = image
+        autoFocus = focus
+        self.focus = focus
+    }
+
+    /// Pixel size once rotated.
+    var size: CGSize {
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        return quarterTurns % 2 == 0 ? CGSize(width: w, height: h) : CGSize(width: h, height: w)
+    }
+
+    /// Back to the automatic crop: filling the cell, subject in the middle, no zoom (the rotation stays).
+    mutating func resetCrop() {
+        zoom = 1
+        fit = false
+        focus = automaticFocus
+    }
+
+    /// The subject's centre, turned with the photo.
+    private var automaticFocus: CGPoint {
+        var focus = autoFocus
+        for _ in 0..<quarterTurns { focus = Self.turned(focus) }
+        return focus
+    }
+
+    /// A quarter turn clockwise; the point kept in the middle turns with the photo.
+    mutating func rotate() {
+        quarterTurns = (quarterTurns + 1) % 4
+        focus = Self.turned(focus)
+    }
+
+    /// Where a normalised point (origin bottom-left) ends up after a clockwise quarter turn.
+    static func turned(_ p: CGPoint) -> CGPoint { CGPoint(x: p.y, y: 1 - p.x) }
 }
 
 enum LayoutAspect: String, CaseIterable, Identifiable {
@@ -77,7 +123,7 @@ enum LayoutRenderer {
     }
 
     /// Splits `count` into `parts` numbers as equal as possible, e.g. 7 in 3 → [3, 2, 2].
-    private static func balanced(_ count: Int, parts: Int) -> [Int] {
+    static func balanced(_ count: Int, parts: Int) -> [Int] {
         let parts = max(parts, 1)
         return (0..<parts).map { count / parts + ($0 < count % parts ? 1 : 0) }
     }
@@ -171,7 +217,7 @@ enum LayoutRenderer {
             ctx.addPath(CGPath(roundedRect: rect, cornerWidth: min(radius, rect.width / 2),
                                cornerHeight: min(radius, rect.height / 2), transform: nil))
             ctx.clip()
-            ctx.draw(photo.image, in: fill(rect, with: photo))
+            draw(photo, in: placement(rect, for: photo), ctx: ctx)
             ctx.restoreGState()
         }
         return ctx.makeImage()
@@ -189,15 +235,40 @@ enum LayoutRenderer {
         }
     }
 
-    /// Aspect-fill `photo` into `cell`, sliding it so its subject is as central as the edges allow.
-    private static func fill(_ cell: CGRect, with photo: LayoutPhoto) -> CGRect {
-        let w = CGFloat(photo.image.width), h = CGFloat(photo.image.height)
-        let scale = max(cell.width / w, cell.height / h)
-        let size = CGSize(width: w * scale, height: h * scale)
-        var x = cell.midX - photo.focus.x * size.width
-        var y = cell.midY - photo.focus.y * size.height
-        x = min(max(x, cell.maxX - size.width), cell.minX)
-        y = min(max(y, cell.maxY - size.height), cell.minY)
-        return CGRect(origin: CGPoint(x: x, y: y), size: size)
+    /// Where the (rotated, zoomed) photo goes for `cell`: filling it (or fitting in it), with `focus` as central
+    /// as the edges allow. A side smaller than the cell is centred.
+    static func placement(_ cell: CGRect, for photo: LayoutPhoto) -> CGRect {
+        let s = photo.size
+        let base = photo.fit ? min(cell.width / s.width, cell.height / s.height)
+                             : max(cell.width / s.width, cell.height / s.height)
+        let zoom = min(max(photo.zoom, LayoutPhoto.zoomRange.lowerBound), LayoutPhoto.zoomRange.upperBound)
+        let size = CGSize(width: s.width * base * zoom, height: s.height * base * zoom)
+        func place(_ length: CGFloat, _ min0: CGFloat, _ max0: CGFloat, _ focus: CGFloat) -> CGFloat {
+            let cellLength = max0 - min0
+            guard length > cellLength else { return (min0 + max0 - length) / 2 }
+            return min(max((min0 + max0) / 2 - focus * length, max0 - length), min0)
+        }
+        return CGRect(x: place(size.width, cell.minX, cell.maxX, photo.focus.x),
+                      y: place(size.height, cell.minY, cell.maxY, photo.focus.y),
+                      width: size.width, height: size.height)
+    }
+
+    /// The `focus` that `placement` really shows: the image point at the centre of the cell (0.5 on a side
+    /// smaller than the cell). Used after a drag, so the crop never drifts past the edges.
+    static func shownFocus(_ cell: CGRect, for photo: LayoutPhoto) -> CGPoint {
+        let r = placement(cell, for: photo)
+        return CGPoint(x: r.width > cell.width ? (cell.midX - r.minX) / r.width : 0.5,
+                       y: r.height > cell.height ? (cell.midY - r.minY) / r.height : 0.5)
+    }
+
+    /// Draws the photo turned by its quarter turns so that it covers `rect` (which has the rotated proportions).
+    private static func draw(_ photo: LayoutPhoto, in rect: CGRect, ctx: CGContext) {
+        ctx.saveGState()
+        ctx.translateBy(x: rect.midX, y: rect.midY)
+        ctx.rotate(by: -CGFloat(photo.quarterTurns) * .pi / 2)
+        let w = photo.quarterTurns % 2 == 0 ? rect.width : rect.height
+        let h = photo.quarterTurns % 2 == 0 ? rect.height : rect.width
+        ctx.draw(photo.image, in: CGRect(x: -w / 2, y: -h / 2, width: w, height: h))
+        ctx.restoreGState()
     }
 }

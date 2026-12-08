@@ -28,6 +28,9 @@ final class TutorialWindow {
         // of a practice scene went to the window server as a window drag on some Macs: the window moved or tiled.
         window.isMovableByWindowBackground = false
         window.isReleasedWhenClosed = false
+        // The first thing a newcomer sees: the system's own opening (and closing) of a window instead of appearing at once.
+        // It follows Reduce Motion by itself. How it looks on a frameless round window is to be checked by eye.
+        window.animationBehavior = .documentWindow
         let host = NSHostingView(rootView: TutorialView(page: page, frozenStep: frozenStep) { [weak window] in window?.close() })
         host.frame = NSRect(origin: .zero, size: size)
         window.contentView = host
@@ -47,22 +50,31 @@ final class TutorialWindow {
     }
 }
 
-/// A window without frame still takes the keys (Return, arrows, Esc) and closes with ⌘W.
+/// A window without frame still takes the keys (Return, arrows, Esc). ⌘W doesn't close it by itself: it asks the page
+/// (TutorialView.requestClose), which decides, like the close button and Esc do.
 private final class RoundWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
-    override func performClose(_ sender: Any?) { close() }
+    override func performClose(_ sender: Any?) { NotificationCenter.default.post(name: .tutorialCloseRequested, object: self) }
+}
+
+extension Notification.Name {
+    static let tutorialCloseRequested = Notification.Name("rondelle.tutorialCloseRequested")
 }
 
 /// The sizes of the round window, shared by the window, the pages and the fit test (`--test-tutorial`).
 enum TutorialRing {
-    static let diameter: CGFloat = 560
+    static let diameter: CGFloat = 620
     static let band: CGFloat = 5
     /// Everything on a page stays this close to the centre, inside the ring.
     static let safe: CGFloat = diameter / 2 - band - 4
     /// The scenes: a rectangle in the upper part of the circle.
     static let scene = CGSize(width: 440, height: 276)
-    static let sceneCentre = CGPoint(x: 280, y: 198)
+    static let sceneCentre = CGPoint(x: 310, y: 222)
+    /// The pages to follow step by step (practice, menus): the title at the top, the scene takes the rest of the circle.
+    static let steps = CGSize(width: 520, height: 410)
+    static let stepsCentre = CGPoint(x: 310, y: 291)
+    static var stepsOrigin: CGPoint { CGPoint(x: stepsCentre.x - steps.width / 2, y: stepsCentre.y - steps.height / 2) }
     static let space = "tutorialCircle"
 }
 
@@ -80,10 +92,29 @@ private extension View {
         if #available(macOS 14.0, *) { buttonBorderShape(.capsule) } else { self }
     }
 
+    /// A symbol that changes with `value` swaps with the system's replace effect (macOS 14+, not with Reduce Motion); before
+    /// that, or with Reduce Motion, it just changes.
+    func tutorialSymbolSwap<V: Equatable>(_ value: V) -> some View {
+        modifier(TutorialSymbolSwap(value: value))
+    }
+
     func fits(_ name: String) -> some View {
         background(GeometryReader { g in
             Color.clear.preference(key: TutorialFitKey.self, value: [name: g.frame(in: .named(TutorialRing.space))])
         })
+    }
+}
+
+private struct TutorialSymbolSwap<V: Equatable>: ViewModifier {
+    let value: V
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(macOS 14.0, *), !reduceMotion {
+            content.contentTransition(.symbolEffect(.replace)).animation(.easeOut(duration: 0.25), value: value)
+        } else {
+            content
+        }
     }
 }
 
@@ -146,10 +177,25 @@ enum TutorialProgress {
         set { store.set(newValue, forKey: wheelsKey) }
     }
 
-    /// Whether «Avanti» leaves this page: the convert page once a conversion worked, the wheels page once all three opened.
+    private static let lastKey = "tutorialReachedLast"
+
+    /// Whether the last page was ever shown. Until then the tutorial can't be closed and opens again at the next launch.
+    /// Someone who already saw the earlier tutorial («didShowWelcome») counts as having seen it.
+    static var reachedLast: Bool {
+        get { (store.object(forKey: lastKey) as? Bool) ?? store.bool(forKey: "didShowWelcome") }
+        set { store.set(newValue, forKey: lastKey) }
+    }
+
+    /// The first time the window closes only from the last page on (⌘Q still quits the app).
+    static func closable(page: Int, reachedLast: Bool) -> Bool {
+        reachedLast || page == tutorialPages.count - 1
+    }
+
+    /// Whether «Avanti» leaves this page: the convert page once a conversion worked («Salta la prova» goes on anyway). The
+    /// wheels page is never locked: its checkmarks only show progress.
     static func passable(_ page: Int, triedConvert: Bool, triedWheels: Bool) -> Bool {
         guard tutorialPages.indices.contains(page), case .practice(_, let tour) = tutorialPages[page].scene else { return true }
-        return tour ? triedWheels : triedConvert
+        return tour ? true : triedConvert
     }
 
     /// Back always; forward only across pages that can be left (the page dots).
@@ -183,6 +229,14 @@ private enum TutorialScene {
     /// What Settings lets you change, with a button to open them.
     case settings
     case privacy
+
+    /// A page explained by the numbered steps of its scene: the title at the top, no text below.
+    var stepByStep: Bool {
+        switch self {
+        case .practice, .menus: return true
+        default: return false
+        }
+    }
 }
 
 private struct TutorialPage {
@@ -191,26 +245,23 @@ private struct TutorialPage {
     let scene: TutorialScene
 }
 
-/// Worked out when read: the texts name the keys chosen in Settings. A welcome, then five pages, one sentence or two each: the
-/// scene's hint line teaches the drag step by step. The two practice pages must be tried once (TutorialProgress).
+/// Worked out when read. A welcome, then five pages: the pages to follow step by step have no text of their own, the numbered
+/// steps in their scenes say what to do. The two practice pages must be tried once (TutorialProgress).
 @MainActor
 private var tutorialPages: [TutorialPage] {
-    func keys(_ mode: WheelMode) -> String { Settings.keys(for: mode).label }
-    func switchKeys(_ mode: WheelMode) -> String { Settings.switchKey(for: mode).label }
-    return [
+    [
         TutorialPage(title: L("Benvenuto in Rondelle"),
-                     text: L("Converti, modifica e condividi file trascinandoli. Il risultato compare accanto all'originale."),
+                     text: L("Converti, modifica e condividi file trascinandoli. Il risultato compare accanto all'originale.") + " "
+                        + L("Ci vuole circa un minuto."),
                      scene: .welcome),
         TutorialPage(title: L("Prova a convertire"),
-                     text: L("Trascina la foto, premi %@ e rilasciala su un formato. Con i file del Finder è lo stesso.", keys(.convert)),
+                     text: "",
                      scene: .practice(.convert, tour: false)),
         TutorialPage(title: L("Tre ruote"),
-                     text: L("Prova tutte e tre: con la ruota aperta, un tasto solo cambia ruota (%@ Converti, %@ Strumenti, %@ Condividi).",
-                             switchKeys(.convert), switchKeys(.tools), switchKeys(.share)),
+                     text: "",
                      scene: .practice(.convert, tour: true)),
-        TutorialPage(title: L("Senza trascinare, e se sbagli"),
-                     text: L("Nel Finder: clic destro → Servizi → «Rondelle: Converti…».") + "\n"
-                        + L("Dal menu di Rondelle, «Annulla ultima conversione» sposta nel Cestino i file creati."),
+        TutorialPage(title: L("Senza trascinare"),
+                     text: "",
                      scene: .menus),
         TutorialPage(title: L("Fatta a modo tuo"),
                      text: L("Rondelle si adatta a te: nelle Impostazioni cambi quasi tutto."),
@@ -236,6 +287,14 @@ private struct TutorialView: View {
     @State private var homeGranted = FolderAccess.allowedFolders.contains { FolderAccess.covers($0, FolderAccess.realHome) }
     @State private var triedConvert = TutorialProgress.triedConvert
     @State private var triedWheels = TutorialProgress.triedWheels
+    /// The wheels opened on the «Tre ruote» page: kept here so the checkmarks survive leaving the page and coming back.
+    @State private var openedWheels: Set<WheelMode> = []
+    /// Whether the last page was shown (now or at an earlier opening): until then the window can't be closed.
+    @State private var reachedLast = TutorialProgress.reachedLast
+    /// The question asked when the window closes with no folder allowed.
+    @State private var asking = false
+    /// The single pulse on «Avanti» when the first conversion worked.
+    @State private var pulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let timer = Timer.publish(every: 1.1, on: .main, in: .common).autoconnect()
 
@@ -243,32 +302,44 @@ private struct TutorialView: View {
     private var shownStep: Int { frozenStep ?? (reduceMotion ? 3 : step) }
     private var isLast: Bool { page == tutorialPages.count - 1 }
     private var canGoOn: Bool { TutorialProgress.passable(page, triedConvert: triedConvert, triedWheels: triedWheels) }
+    /// Snapshots and tests (`frozenStep`) always show the close button.
+    private var closable: Bool { frozenStep != nil || TutorialProgress.closable(page: page, reachedLast: reachedLast) }
     private var accent: Color { Color(nsColor: Settings.accentColor) }
 
     var body: some View {
-        let current = tutorialPages[page], d = TutorialRing.diameter
+        let current = tutorialPages[page], d = TutorialRing.diameter, stepByStep = current.scene.stepByStep
         ZStack {
             WasherBackground().overlay(WindowDragArea())
             scene(current.scene)
-                .frame(width: TutorialRing.scene.width, height: TutorialRing.scene.height)
+                .frame(width: stepByStep ? TutorialRing.steps.width : TutorialRing.scene.width,
+                       height: stepByStep ? TutorialRing.steps.height : TutorialRing.scene.height)
                 .id(page)
                 .transition(.opacity)
-                .position(TutorialRing.sceneCentre)
-            VStack(spacing: 6) {
-                Text(current.title).font(.system(size: 22, weight: .bold)).fits("titolo")
-                Text(current.text)
-                    .font(.body)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: 376)
-                    .fits("testo")
+                .position(stepByStep ? TutorialRing.stepsCentre : TutorialRing.sceneCentre)
+            if stepByStep {
+                Text(current.title)
+                    .font(.system(size: 22, weight: .bold))
+                    .fits("titolo")
+                    .position(x: d / 2, y: 64)
+            } else {
+                VStack(spacing: 6) {
+                    Text(current.title).font(.system(size: 22, weight: .bold)).multilineTextAlignment(.center).fits("titolo")
+                    Text(current.text)
+                        .font(.body)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: 400)
+                        .fits("testo")
+                }
+                .frame(width: 420, height: 116, alignment: .top)
+                .position(x: d / 2, y: 380 + 58)
             }
-            .frame(width: 400, height: 116, alignment: .top)
-            .position(x: d / 2, y: 344 + 58)
-            controls.fits("navigazione").position(x: d / 2, y: 478)
-            dots.fits("puntini").position(x: d / 2, y: 512)
-            closeButton.fits("chiudi").position(x: d / 2, y: 30)
+            controls.fits("navigazione").position(x: d / 2, y: 526)
+            dots.fits("puntini").position(x: d / 2, y: 561)
+            if isConvertPractice { skipLink.fits("salta").position(x: d / 2, y: 583) }
+            closeButton.fits("chiudi").position(x: d / 2, y: 26)
+            if asking { closePrompt }
         }
         .frame(width: d, height: d)
         .coordinateSpace(name: TutorialRing.space)
@@ -282,6 +353,64 @@ private struct TutorialView: View {
             guard frozenStep == nil, !reduceMotion else { return }
             step = (step + 1) % Self.sceneSteps(current.scene)
         }
+        // From the last page on, the window can be closed (also at the next openings).
+        .onChange(of: page) { newPage in
+            guard frozenStep == nil, newPage == tutorialPages.count - 1, !reachedLast else { return }
+            reachedLast = true
+            TutorialProgress.reachedLast = true
+        }
+        // ⌘W reaches the page like the close button does.
+        .onReceive(NotificationCenter.default.publisher(for: .tutorialCloseRequested)) { _ in requestClose() }
+        .onChange(of: triedConvert) { now in if now { pulseGoOn() } }
+    }
+
+    /// The close button, Esc and ⌘W end here: nothing before the last page the first time; with no folder allowed, a
+    /// question first (it comes back at every closing until one folder is allowed).
+    private func requestClose() {
+        guard closable, !asking else { return }
+        if FolderAccess.allowedFolders.isEmpty {
+            withAnimation(.easeOut(duration: 0.2)) { asking = true }
+        } else {
+            close()
+        }
+    }
+
+    /// Over the page, inside the circle: dims it and asks once more for the Home folder.
+    private var closePrompt: some View {
+        ZStack {
+            Color.black.opacity(0.22)
+            VStack(spacing: 10) {
+                Text(L("Consentire l'accesso alle cartelle?")).font(.headline)
+                Text(L("Senza permesso Rondelle chiede il permesso cartella per cartella."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 250)
+                HStack(spacing: 10) {
+                    Button(L("Non ora")) { close() }
+                        .keyboardShortcut(.cancelAction)
+                        .buttonStyle(.bordered)
+                        .capsuleButton()
+                    Button(L("Consenti cartella Inizio…")) {
+                        if FolderAccess.request(FolderAccess.realHome, explanation: L("Seleziona la cartella Inizio e premi «Consenti».")) {
+                            close()
+                        } else {
+                            withAnimation(.easeOut(duration: 0.15)) { asking = false }
+                        }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .rondelleProminentButton()
+                    .capsuleButton()
+                }
+                .controlSize(.large)
+                .tint(accent)
+            }
+            .padding(22)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(nsColor: .windowBackgroundColor))
+                .shadow(color: .black.opacity(0.25), radius: 14, y: 6))
+        }
+        .transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
     }
 
     static func sceneSteps(_ scene: TutorialScene) -> Int {
@@ -306,7 +435,8 @@ private struct TutorialView: View {
             // `frozenStep` (snapshots) stops the demo at that half second; without movement the demo never starts.
             // The convert page opens only the Convert wheel; the wheels page counts the wheels opened (its checkmarks).
             PracticeScene(goal: goal, idleDemo: !reduceMotion, frozen: frozenStep.map { Double($0) * 0.5 }, tour: tour,
-                          allowed: tour ? PracticeModel.allModes : [goal]) { opened, converted in
+                          allowed: tour ? PracticeModel.allModes : [goal], opened: tour ? openedWheels : []) { opened, converted in
+                if tour { openedWheels = opened }
                 if tour, opened.isSuperset(of: PracticeModel.allModes), !triedWheels {
                     triedWheels = true
                     TutorialProgress.triedWheels = true
@@ -315,8 +445,8 @@ private struct TutorialView: View {
                     TutorialProgress.triedConvert = true
                 }
             }
-        case .welcome: WelcomeScene()
-        case .menus: MenusScene(step: shownStep)
+        case .welcome: WelcomeScene(still: reduceMotion || frozenStep != nil)
+        case .menus: MenusScene(step: shownStep, still: reduceMotion)
         case .settings: SettingsScene()
         case .privacy: PrivacyScene(granted: homeGranted)
         }
@@ -324,7 +454,7 @@ private struct TutorialView: View {
 
     /// Small and quiet, like the close button of a panel.
     private var closeButton: some View {
-        Button(action: close) {
+        Button(action: requestClose) {
             Image(systemName: "xmark")
                 .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(.secondary)
@@ -336,6 +466,10 @@ private struct TutorialView: View {
         }
         .buttonStyle(.plain)
         .keyboardShortcut(.cancelAction)
+        // The first time it appears (and Esc starts to work) on the last page.
+        .opacity(closable ? 1 : 0)
+        .disabled(!closable || asking)
+        .accessibilityHidden(!closable)
         .help(L("Chiudi"))
         .accessibilityLabel(L("Chiudi"))
     }
@@ -350,6 +484,8 @@ private struct TutorialView: View {
                     .frame(width: 22, height: 22)
                     .contentShape(Rectangle())
                     .onTapGesture { if open { go(i) } }
+                    // The dots ahead light up when the practice page can be left (with the pulse on «Avanti»).
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: open)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -383,24 +519,63 @@ private struct TutorialView: View {
                 .help(canGoOn ? "" : lockedHelp)
                 .background(Button("") { go(page + 1) }.keyboardShortcut(.rightArrow, modifiers: []).disabled(!canGoOn)
                     .opacity(0).accessibilityHidden(true))
+                // One small pulse when the practice page can be left (`pulse`, see onChange(of: triedConvert)).
+                .scaleEffect(pulse ? 1.06 : 1)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: canGoOn)
             } else if homeGranted {
                 Button(action: close) { Text(L("Inizia")).padding(.horizontal, 10) }
                     .keyboardShortcut(.defaultAction)
                     .rondelleProminentButton()
                     .capsuleButton()
+                    .transition(.opacity)
             } else {
                 Button {
-                    homeGranted = FolderAccess.request(FolderAccess.realHome, explanation: L("Seleziona la cartella Inizio e premi «Consenti»."))
+                    let granted = FolderAccess.request(FolderAccess.realHome, explanation: L("Seleziona la cartella Inizio e premi «Consenti»."))
+                    withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.25)) { homeGranted = granted }
                 } label: {
                     Label(L("Consenti cartella Inizio…"), systemImage: "folder.badge.plus")
                 }
                 .keyboardShortcut(.defaultAction)
                 .rondelleProminentButton()
                 .capsuleButton()
+                .transition(.opacity)
             }
         }
         .controlSize(.large)
         .tint(accent)
+        .disabled(asking)
+    }
+
+    /// The practice page can be skipped (it goes on, it doesn't close). On a line of its own below the dots, so the buttons stay
+    /// centred above them; it keeps its place and fades once «Avanti» is on.
+    private var skipLink: some View {
+        Button(L("Salta la prova")) { go(page + 1) }
+            .buttonStyle(.plain)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .opacity(canGoOn ? 0 : 1)
+            .allowsHitTesting(!canGoOn)
+            .accessibilityHidden(canGoOn)
+            .disabled(asking)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: canGoOn)
+    }
+
+    /// The page where a photo is converted (the one «Avanti» waits for, and «Salta la prova» skips).
+    private var isConvertPractice: Bool {
+        if case .practice(_, false) = tutorialPages[page].scene { return true }
+        return false
+    }
+
+    /// One pulse on «Avanti» when the first conversion worked: it starts as the result settles (~350 ms), 150 ms up and 250 ms
+    /// back, transform only. Not with Reduce Motion (then «Avanti» just turns on) and not in snapshots.
+    private func pulseGoOn() {
+        guard !reduceMotion, frozenStep == nil else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.65)) { pulse = true }
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.65)) { pulse = false }
+        }
     }
 
     private var lockedHelp: String {
@@ -409,7 +584,7 @@ private struct TutorialView: View {
     }
 
     private func go(_ target: Int) {
-        withAnimation(.easeInOut(duration: 0.2)) {
+        withAnimation(Motion.swiftUIMove) {
             page = target
             step = 0
         }
@@ -432,7 +607,7 @@ private struct PracticeFrame {
     var panel: String?   // the group whose options panel is open (its key)
 }
 
-/// Interactive practice: the sample file is dragged for real, the keys open the wheel, the drop shows the result.
+/// Tangerine-style practice: the sample file is dragged for real, the keys open the wheel, the drop shows the result.
 /// Nothing is converted. The same scene plays by itself on the first page, with reduced motion off, and for the
 /// README's animation (`PracticeScript`).
 @MainActor
@@ -443,11 +618,12 @@ private final class PracticeModel: ObservableObject {
     }
 
     /// The scene's size and middle, inside the round window (TutorialRing).
-    nonisolated static let size = TutorialRing.scene
-    nonisolated static let middle = CGPoint(x: TutorialRing.scene.width / 2, y: TutorialRing.scene.height / 2)
-    nonisolated static let home = CGPoint(x: 64, y: 180)
-    nonisolated static let radius: CGFloat = 100
-    nonisolated static let hole: CGFloat = 28
+    /// The keys at the top, the wheel in the middle, the steps and the hint at the bottom.
+    nonisolated static let size = TutorialRing.steps
+    nonisolated static let middle = CGPoint(x: TutorialRing.steps.width / 2, y: 190)
+    nonisolated static let home = CGPoint(x: 84, y: 236)
+    nonisolated static let radius: CGFloat = 116
+    nonisolated static let hole: CGFloat = 32
 
     nonisolated static let allModes: Set<WheelMode> = [.convert, .tools, .share]
 
@@ -463,9 +639,10 @@ private final class PracticeModel: ObservableObject {
     private var monitor: Any?
     private var reset: Task<Void, Never>?
 
-    init(goal: WheelMode, allowed: Set<WheelMode> = PracticeModel.allModes) {
+    init(goal: WheelMode, allowed: Set<WheelMode> = PracticeModel.allModes, opened: Set<WheelMode> = []) {
         self.goal = goal
         self.allowed = allowed
+        self.opened = opened
     }
 
     func start() {
@@ -490,7 +667,7 @@ private final class PracticeModel: ObservableObject {
         guard frame.dragging else { return }
         if let open = frame.wheel {
             if let next = Settings.switchMode(from: before, to: flags), next != open, allowed.contains(next) {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { frame.wheel = next; frame.highlight = nil }
+                withAnimation(Motion.spring) { frame.wheel = next; frame.highlight = nil }
                 opened.insert(next)
             }
         } else if let mode = Settings.mode(for: flags), allowed.contains(mode) {
@@ -517,20 +694,20 @@ private final class PracticeModel: ObservableObject {
         if frame.wheel != nil, let index = frame.highlight {
             // A group opens its options panel, as on the real wheel (unless Settings → Ruota says «Solo anello»).
             if case .group = actions[index].work, Settings.wheelStyle.opensPanel {
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                withAnimation(Motion.spring) {
                     frame.panel = actions[index].key
                     frame.wheel = nil
                     frame.highlight = nil
                 }
                 return
             }
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) {
+            withAnimation(Motion.springReleased) {
                 frame.result = Self.result(of: actions[index], mode: frame.wheel ?? goal)
                 frame.wheel = nil
             }
             converted = true
         } else {
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.75)) {
+            withAnimation(Motion.springReleased) {
                 frame.cancelled = frame.wheel != nil
                 frame.wheel = nil
                 frame.highlight = nil
@@ -543,7 +720,7 @@ private final class PracticeModel: ObservableObject {
     /// A variant picked in the options panel, or nil (closed): the result, or the photo back in its place.
     func choose(_ option: WheelAction?) {
         lastActivity = Date()
-        withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) {
+        withAnimation(Motion.spring) {
             frame.panel = nil
             if let option { frame.result = Self.result(of: option, mode: .tools) } else { frame.file = Self.home }
         }
@@ -556,7 +733,7 @@ private final class PracticeModel: ObservableObject {
         reset = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard let self, !Task.isCancelled, !self.frame.dragging else { return }
-            withAnimation(.easeInOut(duration: 0.3)) { self.frame = PracticeFrame(held: self.frame.held) }
+            withAnimation(Motion.swiftUISlow) { self.frame = PracticeFrame(held: self.frame.held) }
         }
     }
 
@@ -568,7 +745,7 @@ private final class PracticeModel: ObservableObject {
     }
 
     private func open(_ mode: WheelMode) {
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.78)) {
+        withAnimation(Motion.spring) {
             frame.centre = Self.wheelCentre(near: frame.file)
             frame.wheel = mode
             frame.highlight = nil
@@ -580,7 +757,7 @@ private final class PracticeModel: ObservableObject {
     /// Where the wheel opens: around the file, kept inside the scene.
     /// Near the file, but only in the middle of the scene, so a newcomer always finds the wheel in the same area.
     /// How far from the middle the wheel may open, each way: it always stays inside the circle.
-    nonisolated static let zone = CGSize(width: 60, height: 25)
+    nonisolated static let zone = CGSize(width: 60, height: 20)
 
     static func wheelCentre(near point: CGPoint) -> CGPoint {
         CGPoint(x: min(max(point.x, middle.x - zone.width), middle.x + zone.width), y: min(max(point.y, middle.y - zone.height), middle.y + zone.height))
@@ -600,7 +777,7 @@ private final class PracticeModel: ObservableObject {
     /// The middle of a segment, for the scene that plays by itself.
     static func point(of index: Int, count: Int, centre: CGPoint) -> CGPoint {
         let angle = Double(index) / Double(count) * 2 * .pi
-        return CGPoint(x: centre.x + sin(angle) * 66, y: centre.y - cos(angle) * 66)
+        return CGPoint(x: centre.x + sin(angle) * 76, y: centre.y - cos(angle) * 76)
     }
 
     static func actions(_ mode: WheelMode) -> [WheelAction] {
@@ -656,11 +833,11 @@ private enum PracticeScript {
     static func duration(_ goal: WheelMode, tour: Bool) -> Double { tour ? 15 : 6 }
 
     /// Where the first option sits in the panel drawn by PracticeCanvas (scaled, in the middle of the scene).
-    static let firstOption = CGPoint(x: 177, y: 117)
+    static let firstOption = CGPoint(x: PracticeModel.middle.x - 49, y: PracticeModel.middle.y - 23)
 
     @MainActor static func frame(at t: Double, goal: WheelMode, tour: Bool) -> PracticeFrame {
         let target = 0, count = PracticeModel.actions(goal).count
-        let grab = CGPoint(x: 200, y: 150)
+        let grab = CGPoint(x: PracticeModel.middle.x - 20, y: PracticeModel.middle.y + 12)
         let centre = PracticeModel.wheelCentre(near: grab)
         func mix(_ a: CGPoint, _ b: CGPoint, _ k: Double) -> CGPoint {
             let k = max(0, min(1, k)), e = k * k * (3 - 2 * k)
@@ -735,13 +912,13 @@ private struct PracticeScene: View {
     nonisolated static let idleDelay: TimeInterval = 5
 
     init(goal: WheelMode, idleDemo: Bool, frozen: Double?, tour: Bool = false, allowed: Set<WheelMode> = PracticeModel.allModes,
-         progress: @escaping (Set<WheelMode>, Bool) -> Void = { _, _ in }) {
+         opened: Set<WheelMode> = [], progress: @escaping (Set<WheelMode>, Bool) -> Void = { _, _ in }) {
         self.goal = goal
         self.idleDemo = idleDemo
         self.frozen = frozen
         self.tour = tour
         self.progress = progress
-        _model = StateObject(wrappedValue: PracticeModel(goal: goal, allowed: allowed))
+        _model = StateObject(wrappedValue: PracticeModel(goal: goal, allowed: allowed, opened: opened))
     }
 
     /// The wheels page shows a checkmark by each wheel opened.
@@ -801,6 +978,15 @@ private struct PracticeCanvas: View {
 
     private var accent: Color { Color(nsColor: Settings.accentColor) }
 
+    /// Whether the open-hand cursor is pushed: it is popped when the pointer leaves or the scene goes away.
+    @State private var handPushed = false
+
+    /// Two keys per wheel and none that switches on its own: the three full names don't fit the top of the circle, so the
+    /// caps show the symbols only (⌥ ⇧).
+    private var compactKeys: Bool {
+        switching && Self.keyRow(goal: goal, switching: switching).contains { Settings.switchKey(for: $0).rawValue.contains("+") }
+    }
+
     /// The keys shown at the top: on the convert page only Convert's, so the other wheels don't distract; else all three.
     static func keyRow(goal: WheelMode, switching: Bool) -> [WheelMode] {
         switching ? [.convert, .tools, .share] : [goal]
@@ -824,7 +1010,21 @@ private struct PracticeCanvas: View {
         if let checks, interactive {
             return checks.isSuperset(of: PracticeModel.allModes) ? L("Tutte e tre provate!") : L("Prova tu: apri tutte e tre le ruote.")
         }
-        return interactive ? L("Prova tu: trascina la foto.") : ""
+        return switching ? "" : L("Con i file del Finder è lo stesso.")
+    }
+
+    /// The three things to do, always on show.
+    private var steps: [String] {
+        [L("Trascina la foto"), L("Premi %@", Settings.keys(for: goal).label),
+         switching ? L("Cambia ruota con un tasto") : L("Rilasciala su un formato")]
+    }
+
+    /// The step to do now (0 to 2); 3 once all are done.
+    private var currentStep: Int {
+        if frame.result != nil { return 3 }
+        if frame.panel != nil { return switching ? 3 : 2 }   // on the wheels page the panel comes after the three steps
+        if frame.wheel != nil { return switching && checks?.isSuperset(of: PracticeModel.allModes) == true ? 3 : 2 }
+        return frame.dragging ? 1 : 0
     }
 
     var body: some View {
@@ -837,12 +1037,14 @@ private struct PracticeCanvas: View {
                     VStack(spacing: 2) {
                         // Alone (convert page), the keys that open it; in the row of three, the single key that switches to it.
                         KeyCaps(label: switching ? Settings.switchKey(for: mode).label : Settings.keys(for: mode).label,
-                                held: switching ? Settings.switchMode(from: [], to: frame.held) == mode : frame.held == Settings.keys(for: mode).flags)
+                                held: switching ? Settings.switchMode(from: [], to: frame.held) == mode : frame.held == Settings.keys(for: mode).flags,
+                                compact: compactKeys)
                         HStack(spacing: 3) {
                             if let checks {
                                 Image(systemName: checks.contains(mode) ? "checkmark.circle.fill" : "circle")
                                     .font(.caption)
                                     .foregroundStyle(checks.contains(mode) ? Color.green : Color.secondary.opacity(0.6))
+                                    .tutorialSymbolSwap(checks.contains(mode))
                                     .accessibilityLabel(checks.contains(mode) ? L("provata") : L("da provare"))
                             }
                             Text(mode.wheelName).font(.caption.weight(.medium)).foregroundStyle(on ? accent : .secondary).fixedSize()
@@ -855,8 +1057,9 @@ private struct PracticeCanvas: View {
 
             // Always there, shown by its opacity: an AppKit view inserted with a transition gets an opaque backdrop.
             let mode = frame.wheel ?? goal
-            WheelPreview(actions: PracticeModel.actions(mode), token: "practice", highlight: frame.highlight, mode: mode)
+            WheelPreview(actions: PracticeModel.actions(mode), token: "practice", highlight: frame.highlight, mode: mode, glassOutside: true)
                 .frame(width: PracticeModel.radius * 2, height: PracticeModel.radius * 2)
+                .background(WheelGlass())
                 .scaleEffect(frame.wheel == nil ? 0.7 : 1)
                 .opacity(frame.wheel == nil ? 0 : 1)
                 .fits("ruota")
@@ -895,8 +1098,10 @@ private struct PracticeCanvas: View {
                 .position(frame.file)
                 .onHover { inside in
                     guard interactive else { return }
-                    if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
+                    if inside, !handPushed { NSCursor.openHand.push(); handPushed = true }
+                    else if !inside, handPushed { NSCursor.pop(); handPushed = false }
                 }
+                .onDisappear { if handPushed { NSCursor.pop(); handPushed = false } }
             }
 
             // At rest, an arrow points at the photo: what to pick up first.
@@ -918,7 +1123,7 @@ private struct PracticeCanvas: View {
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(nsColor: .windowBackgroundColor))
                         .shadow(color: .black.opacity(0.25), radius: 14, y: 6))
                     .fits("pannello")
-                    .scaleEffect(0.58)
+                    .scaleEffect(0.66)
                     .position(x: PracticeModel.middle.x, y: PracticeModel.middle.y - 4)
                     .allowsHitTesting(interactive)
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
@@ -927,18 +1132,78 @@ private struct PracticeCanvas: View {
                 }
             }
 
+            StepStrip(steps: steps, current: currentStep)
+                .fits("passi")
+                .position(x: PracticeModel.middle.x, y: 352)
             Text(hint)
-                .font(.callout.weight(.medium))
+                .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(width: 420)
+                .frame(width: 400)
                 .fits("suggerimento")
-                .position(x: PracticeModel.middle.x, y: PracticeModel.size.height - 16)
+                .position(x: PracticeModel.middle.x, y: 390)
                 .animation(.none, value: hint)
         }
         .frame(width: PracticeModel.size.width, height: PracticeModel.size.height)
         .contentShape(Rectangle())
+    }
+}
+
+/// The practice wheel's glass disc (macOS 26+, when enabled in Settings), with a shadow that isn't cut.
+private struct WheelGlass: View {
+    var body: some View {
+        if #available(macOS 26.0, *), Settings.liquidGlass {
+            let side = WheelView.glassRect(in: CGRect(x: 0, y: 0, width: PracticeModel.radius * 2, height: PracticeModel.radius * 2)).width
+            let dark = WheelPalette.isDark
+            Color.clear
+                .frame(width: side, height: side)
+                .glassEffect(.regular.tint((dark ? Color.black : Color.white).opacity(WheelPalette.glassTint)), in: Circle())
+                .environment(\.colorScheme, dark ? .dark : .light)
+        }
+    }
+}
+
+/// A numbered step: filled while it is the one to do, a checkmark once done.
+private struct StepBadge: View {
+    let number: Int
+    let current: Int
+
+    var body: some View {
+        let accent = Color(nsColor: Settings.accentColor), done = number - 1 < current, now = number - 1 == current
+        ZStack {
+            Circle().fill(now ? accent : done ? accent.opacity(0.25) : Color.secondary.opacity(0.18))
+            if done {
+                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(accent)
+            } else {
+                Text("\(number)").font(.system(size: 12, weight: .bold)).foregroundStyle(now ? Color.white : Color.secondary)
+            }
+        }
+        .frame(width: 22, height: 22)
+    }
+}
+
+/// The steps of a practice page, side by side.
+private struct StepStrip: View {
+    let steps: [String]
+    let current: Int
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            ForEach(steps.indices, id: \.self) { i in
+                HStack(spacing: 7) {
+                    StepBadge(number: i + 1, current: current)
+                    Text(steps[i])
+                        .font(.callout.weight(i == current ? .semibold : .regular))
+                        .foregroundStyle(i == current ? Color.primary : Color.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 124, alignment: .leading)
+                }
+                .fixedSize()
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -955,11 +1220,13 @@ private extension WheelMode {
 private struct KeyCaps: View {
     let label: String
     let held: Bool
+    /// Symbol only («⌥ Option» becomes «⌥»).
+    var compact = false
 
     var body: some View {
         HStack(spacing: 6) {
             ForEach(label.components(separatedBy: " + "), id: \.self) { key in
-                Text(key)
+                Text(compact ? String(key.prefix { $0 != " " }) : key)
                     .font(.footnote.weight(.medium))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -973,12 +1240,25 @@ private struct KeyCaps: View {
 
 /// The first page: the app's icon (the one Settings → Aspetto picks for the Dock) on a soft halo in the accent colour.
 private struct WelcomeScene: View {
+    /// Snapshots, tests and Reduce Motion: the halo is simply there.
+    let still: Bool
+    @State private var haloShown: Bool
+
+    init(still: Bool) {
+        self.still = still
+        _haloShown = State(initialValue: still)
+    }
+
     var body: some View {
         let accent = Color(nsColor: Settings.accentColor)
         ZStack {
-            Circle().fill(RadialGradient(colors: [accent.opacity(0.35), accent.opacity(0)], center: .center, startRadius: 40, endRadius: 130))
-                .frame(width: 260, height: 260)
-            Circle().strokeBorder(accent.opacity(0.35), lineWidth: 1.5).frame(width: 196, height: 196)
+            // The only motion of the page: the window carries the icon; the halo fades in as it settles (150 ms in, 300 ms).
+            Group {
+                Circle().fill(RadialGradient(colors: [accent.opacity(0.35), accent.opacity(0)], center: .center, startRadius: 40, endRadius: 130))
+                    .frame(width: 260, height: 260)
+                Circle().strokeBorder(accent.opacity(0.35), lineWidth: 1.5).frame(width: 196, height: 196)
+            }
+            .opacity(haloShown ? 1 : 0)
             Image(nsImage: DockIcon.shared.image)
                 .resizable()
                 .interpolation(.high)
@@ -988,46 +1268,113 @@ private struct WelcomeScene: View {
         .fits("benvenuto")
         .frame(width: TutorialRing.scene.width, height: TutorialRing.scene.height)
         .accessibilityHidden(true)
+        .onAppear {
+            guard !still else { return }
+            withAnimation(.easeOut(duration: 0.3).delay(0.15)) { haloShown = true }
+        }
     }
 }
 
-/// A Finder menu reaching the Rondelle services, then the menu bar's undo.
+/// Two things, one under the other: a file's right-click menu down to the Rondelle services, with its steps numbered as in
+/// the drawing, then the menu bar's undo. Everything is always readable: the animation only moves the highlight.
 private struct MenusScene: View {
     let step: Int
+    /// Reduce Motion: no steps; every choice stays highlighted.
+    var still = false
+
+    /// What the animation is on: 1 the file, 2 Services, 3 «Converti…», 4 the undo; 0 nothing.
+    private var active: Int { step <= 3 ? step : step == 4 ? 3 : 4 }
 
     var body: some View {
-        ZStack {
-            MockMenu(rows: [(L("Apri"), false), (L("Copia"), false), (L("Servizi"), step == 1 || step == 2)])
-                .frame(width: 150)
-                .fits("menu Finder")
-                .position(x: 125, y: 84)
-            MockMenu(rows: [(L("Rondelle: Converti…"), step == 2), (L("Rondelle: Strumenti…"), false), (L("Rondelle: Comprimi"), false)])
-                .fixedSize()
-                .fits("menu Servizi")
-                .position(x: 290, y: 122)
-                .opacity(step >= 1 && step <= 2 ? 1 : 0.15)
-            HStack(alignment: .top, spacing: 8) {
-                Image(nsImage: AppDelegate.menuBarIcon())
-                MockMenu(rows: [(L("Annulla ultima conversione"), step >= 4 && step <= 5), (L("Recenti"), false)]).fixedSize()
+        VStack(spacing: 18) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(spacing: 3) {
+                    Image(nsImage: NSWorkspace.shared.icon(for: .jpeg)).resizable().frame(width: 46, height: 46)
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: "cursorarrow.click").font(.title3).foregroundStyle(.primary).offset(x: 9, y: 3)
+                        }
+                    Text(L("foto") + ".jpg").font(.caption)
+                    badge(1)
+                }
+                MockMenu(rows: [(L("Apri"), false), (L("Copia"), false), (L("Servizi"), still || active == 2 || active == 3)],
+                         trailing: [2: AnyView(HStack(spacing: 5) { badge(2); Image(systemName: "chevron.right").font(.caption2) })])
+                    .frame(width: 132)
+                    .padding(.top, 2)
+                MockMenu(rows: [(L("Rondelle: Converti…"), still || active == 3), (L("Rondelle: Strumenti…"), false),
+                                (L("Rondelle: Comprimi"), false)], trailing: [0: AnyView(badge(3))])
+                    .fixedSize()
+                    .padding(.top, 34)
+            }
+            .fits("menu Finder")
+            VStack(alignment: .leading, spacing: 5) {
+                line(1, L("Puoi fare clic destro su un file"))
+                line(2, L("Scendi fino a Servizi"))
+                line(3, L("Scegli «Rondelle: Converti…», poi clicca un formato"))
+            }
+            .fits("passi")
+            Divider().frame(width: 340)
+            HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Image(nsImage: AppDelegate.menuBarIcon())
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.secondary.opacity(0.18), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    MockMenu(rows: [(L("Annulla ultima conversione"), still || active == 4), (L("Recenti"), false)]).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L("Hai sbagliato?")).font(.callout.weight(.semibold))
+                    Text(L("Clicca l'icona di Rondelle nella barra dei menu e scegli «Annulla ultima conversione»: i file creati vanno nel Cestino."))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(width: 226, alignment: .leading)
             }
             .fits("menu Rondelle")
-            .position(x: 230, y: 214)
-            .opacity(step >= 3 ? 1 : 0.25)
         }
-        .frame(width: TutorialRing.scene.width, height: TutorialRing.scene.height)
-        .animation(step == 0 ? .none : .easeInOut(duration: 0.35), value: step)
+        .frame(width: TutorialRing.steps.width, height: TutorialRing.steps.height)
+        .animation(step == 0 ? .none : Motion.swiftUISlow, value: step)
+    }
+
+    private func lit(_ n: Int) -> Bool { still || active == n }
+
+    private func badge(_ n: Int) -> some View {
+        let accent = Color(nsColor: Settings.accentColor)
+        return Text("\(n)")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(lit(n) ? accent : Color.white)
+            .frame(width: 18, height: 18)
+            .background(Circle().fill(lit(n) ? Color.white : accent))
+            .overlay(Circle().strokeBorder(accent, lineWidth: 1))
+            .accessibilityHidden(true)
+    }
+
+    private func line(_ n: Int, _ text: String) -> some View {
+        HStack(spacing: 8) {
+            badge(n)
+            // The bold width is always reserved: the list doesn't move when a line lights up.
+            Text(text).font(.callout.weight(.semibold)).hidden()
+                .overlay(alignment: .leading) { Text(text).font(.callout.weight(lit(n) && !still ? .semibold : .regular)).fixedSize() }
+                .fixedSize()
+        }
     }
 }
 
 private struct MockMenu: View {
     let rows: [(String, Bool)]
+    /// What stands at the right end of a row (the number of its step, the submenu's arrow).
+    var trailing: [Int: AnyView] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(rows.indices, id: \.self) { i in
-                Text(rows[i].0)
-                    .font(.callout)
-                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    Text(rows[i].0).font(.callout).lineLimit(1)
+                    if let end = trailing[i] {
+                        Spacer(minLength: 0)
+                        end
+                    }
+                }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1037,6 +1384,7 @@ private struct MockMenu: View {
         }
         .padding(5)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.18), radius: 7, y: 3)
     }
 }
@@ -1081,6 +1429,7 @@ private struct PrivacyScene: View {
             Image(systemName: granted ? "checkmark.shield.fill" : "lock.shield.fill")
                 .font(.system(size: 50))
                 .foregroundStyle(granted ? Color.green : Color(nsColor: Settings.accentColor))
+                .tutorialSymbolSwap(granted)
             VStack(alignment: .leading, spacing: 8) {
                 line("icloud.slash", L("Nessun file va online: la parte che legge i file non ha accesso alla rete."))
                 line("arrow.triangle.2.circlepath", L("In rete vanno solo il controllo degli aggiornamenti e i messaggi che scrivi tu."))
@@ -1185,7 +1534,8 @@ enum TutorialPracticeTest {
         expect(pages.count == 6, "pagine del tutorial: \(pages.count), attese 6")
         if case .welcome = pages.first?.scene {} else { problems.append("la prima pagina non è il benvenuto") }
         let words = pages.reduce(0) { $0 + "\($1.title) \($1.text)".split(whereSeparator: \.isWhitespace).count }
-        expect(words <= 140, "testo delle pagine troppo lungo: \(words) parole")
+        // 150 words since the welcome says how long it takes («Ci vuole circa un minuto»: 140 before, French counts most).
+        expect(words <= 150, "testo delle pagine troppo lungo: \(words) parole")
         if case .privacy = pages.last?.scene {} else { problems.append("l'ultima pagina non è quella del permesso") }
         if case .settings = pages[pages.count - 2].scene {} else { problems.append("la penultima pagina non è quella delle Impostazioni") }
         let demo = PracticeScript.frame(at: 2.0, goal: .convert, tour: true)
@@ -1194,10 +1544,10 @@ enum TutorialPracticeTest {
         expect(end.result != nil, "la scena da sola finisce con un risultato")
         expect(PracticeScript.frame(at: 12.8, goal: .convert, tour: true).panel != nil, "la scena da sola mostra il pannello delle varianti")
         // The wheel stays inside the circle wherever it opens.
-        let scene = TutorialRing.sceneCentre, circle = TutorialRing.diameter / 2
+        let origin = TutorialRing.stepsOrigin, circle = TutorialRing.diameter / 2
         for dx in [-zone.width, zone.width] {
             for dy in [-zone.height, zone.height] {
-                let x = scene.x + dx - circle, y = scene.y + dy - circle
+                let x = origin.x + mid.x + dx - circle, y = origin.y + mid.y + dy - circle
                 expect(hypot(x, y) + PracticeModel.radius <= TutorialRing.safe, "ruota aperta a (\(dx), \(dy)) fuori dal cerchio")
             }
         }
@@ -1256,7 +1606,7 @@ enum TutorialPracticeTest {
         only.stop()
         TutorialProgress.triedConvert = only.converted
         expect(passable(convertPage), "dopo la conversione «Avanti» si accende")
-        expect(!passable(wheelsPage), "«Avanti» spento sulle tre ruote finché non le provi")
+        expect(passable(wheelsPage), "«Avanti» sempre acceso sulle tre ruote: le spunte mostrano solo l'avanzamento")
 
         // On the wheels page each wheel opened gets its checkmark; all three unlock.
         let tour = PracticeModel(goal: .convert)
@@ -1271,11 +1621,24 @@ enum TutorialPracticeTest {
         expect(tour.opened == PracticeModel.allModes, "tutte e tre le ruote aperte: \(tour.opened)")
         tour.stop()
         TutorialProgress.triedWheels = tour.opened.isSuperset(of: PracticeModel.allModes)
-        expect(passable(wheelsPage), "provate le tre ruote «Avanti» si accende")
+        expect(passable(wheelsPage), "provate le tre ruote «Avanti» resta acceso")
 
         // Next opening: the store remembers, every page can be skipped.
         expect(store.bool(forKey: "tutorialTriedConvert") && store.bool(forKey: "tutorialTriedWheels"), "prove ricordate per la volta dopo")
         expect(reachable(pages.count - 1, from: 0), "dalla seconda volta si salta tutto")
+        // Closing: not before the last page the first time; afterwards anywhere. An earlier tutorial counts as seen.
+        store.removePersistentDomain(forName: suite)
+        let last = pages.count - 1
+        expect(!TutorialProgress.reachedLast, "archivio vuoto: l'ultima pagina non è ancora stata vista")
+        expect(!TutorialProgress.closable(page: 0, reachedLast: TutorialProgress.reachedLast), "prima volta: non si chiude dal benvenuto")
+        expect(!TutorialProgress.closable(page: last - 1, reachedLast: false), "prima volta: non si chiude prima dell'ultima pagina")
+        expect(TutorialProgress.closable(page: last, reachedLast: false), "ultima pagina: si può chiudere")
+        TutorialProgress.reachedLast = true
+        expect(TutorialProgress.reachedLast && TutorialProgress.closable(page: 0, reachedLast: TutorialProgress.reachedLast),
+               "vista l'ultima pagina, si chiude da ogni pagina")
+        store.removePersistentDomain(forName: suite)
+        store.set(true, forKey: "didShowWelcome")
+        expect(TutorialProgress.reachedLast, "chi ha già visto il tutorial di prima non resta bloccato")
         // The rest of the run (fit test, real window) keeps this store, emptied: the real flags are never written.
         store.removePersistentDomain(forName: suite)
         return problems
@@ -1298,7 +1661,8 @@ enum TutorialPracticeTest {
                 host.layoutSubtreeIfNeeded()
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
                 let frames = TutorialFit.frames, place = "pagina \(index + 1) passo \(step)"
-                for name in ["titolo", "testo", "navigazione", "puntini", "chiudi"] where frames[name] == nil {
+                let stepByStep = page.scene.stepByStep
+                for name in ["titolo", stepByStep ? "passi" : "testo", "navigazione", "puntini", "chiudi"] where frames[name] == nil {
                     problems.append("\(place): manca «\(name)»")
                 }
                 for (name, rect) in frames {
@@ -1316,11 +1680,24 @@ enum TutorialPracticeTest {
                         problems.append("\(place): «\(name)» esce dal cerchio (\(Int(far)) > \(Int(TutorialRing.safe)) punti)")
                     }
                 }
-                if let text = frames["testo"], let buttons = frames["navigazione"], text.maxY > buttons.minY - 4 {
-                    problems.append("\(place): il testo tocca i pulsanti (\(Int(text.maxY)) > \(Int(buttons.minY - 4)))")
+                for name in ["testo", "suggerimento", "passi", "menu Rondelle"] {
+                    guard let text = frames[name], let buttons = frames["navigazione"], text.maxY > buttons.minY - 4 else { continue }
+                    problems.append("\(place): «\(name)» tocca i pulsanti (\(Int(text.maxY)) > \(Int(buttons.minY - 4)))")
                 }
-                if let text = frames["titolo"], text.minY < TutorialRing.sceneCentre.y + TutorialRing.scene.height / 2 {
+                if !stepByStep, let text = frames["titolo"], text.minY < TutorialRing.sceneCentre.y + TutorialRing.scene.height / 2 {
                     problems.append("\(place): il titolo entra nella scena")
+                }
+                // Buttons, dots and title share the circle's vertical axis.
+                for name in ["titolo", "navigazione", "puntini", "salta"] {
+                    if let piece = frames[name], abs(piece.midX - centre.x) > 1 { problems.append("\(place): «\(name)» non è centrato") }
+                }
+                // On the step by step pages nothing overlaps from top to bottom.
+                for (above, below) in [("titolo", "tasti"), ("titolo", "menu Finder"), ("chiudi", "titolo"), ("ruota", "passi"),
+                                       ("passi", "suggerimento"), ("menu Finder", "passi"), ("passi", "menu Rondelle"),
+                                       ("navigazione", "puntini"), ("puntini", "salta")] {
+                    if let a = frames[above], let b = frames[below], a.maxY > b.minY + 8 {
+                        problems.append("\(place): «\(above)» copre «\(below)» (\(Int(a.maxY)) > \(Int(b.minY)))")
+                    }
                 }
             }
         }
@@ -1342,8 +1719,51 @@ enum TutorialPracticeTest {
         } else {
             problems.append("la finestra tonda del tutorial non si apre")
         }
+        // The first time, ⌘W (the same request as Esc and the close button) doesn't close the window before the last page.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        TutorialWindow.shared.show(page: 0)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        NotificationCenter.default.post(name: .tutorialCloseRequested, object: nil)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        if let first = NSApp.windows.first(where: { $0 is RoundWindow && $0.isVisible }) {
+            first.close()
+        } else {
+            problems.append("prima volta: la richiesta di chiusura ha chiuso il tutorial dal benvenuto")
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
         problems += practiceDragProblems()
         return Array(Set(problems)).sorted()
+    }
+
+    /// The practice page as somebody sees it mid-drag: the photo dragged by posted events, the Convert keys pressed, the wheel
+    /// open with a piece chosen. For the window server's photo of it (`--show-tutorial … live server`).
+    static func holdWheelOpen() {
+        func pump(_ seconds: Double) {
+            let until = Date(timeIntervalSinceNow: seconds)
+            while let e = NSApp.nextEvent(matching: .any, until: until, inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
+        }
+        pump(0.5)
+        guard let round = NSApp.windows.first(where: { $0 is RoundWindow && $0.isVisible }) else { return }
+        let origin = TutorialRing.stepsOrigin
+        func at(_ p: CGPoint) -> NSPoint { NSPoint(x: origin.x + p.x, y: TutorialRing.diameter - (origin.y + p.y)) }
+        func post(_ type: NSEvent.EventType, _ p: CGPoint) {
+            if let e = NSEvent.mouseEvent(with: type, location: at(p), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: round.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                NSApp.postEvent(e, atStart: false)
+            }
+        }
+        let home = PracticeModel.home, middle = PracticeModel.middle
+        post(.leftMouseDown, home)
+        for k in 1...10 { post(.leftMouseDragged, CGPoint(x: home.x + (middle.x - home.x) * Double(k) / 10, y: home.y + (middle.y - home.y) * Double(k) / 10)) }
+        pump(0.3)
+        for flags in [Settings.keys(for: .convert).flags, []] {
+            if let e = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                        windowNumber: round.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                        isARepeat: false, keyCode: 56) { NSApp.postEvent(e, atStart: false) }
+            pump(0.4)
+        }
+        for k in 1...6 { post(.leftMouseDragged, CGPoint(x: middle.x + 8 * Double(k), y: middle.y - 5 * Double(k))); pump(0.05) }
+        print("ruota aperta, foto trascinata")
     }
 
     /// Dragging the photo in the practice scene must not move the window or tile it at a screen edge (seen on a
@@ -1361,7 +1781,7 @@ enum TutorialPracticeTest {
         }
         let before = round.frame
         // The photo, in window coordinates (bottom left origin).
-        let scene = CGPoint(x: TutorialRing.sceneCentre.x - TutorialRing.scene.width / 2, y: TutorialRing.sceneCentre.y - TutorialRing.scene.height / 2)
+        let scene = TutorialRing.stepsOrigin
         let photo = NSPoint(x: scene.x + PracticeModel.home.x, y: TutorialRing.diameter - (scene.y + PracticeModel.home.y))
         if let hit = round.contentView?.hitTest(photo) {
             var view: NSView? = hit
@@ -1413,7 +1833,7 @@ enum TutorialFit {
 @MainActor
 enum TutorialGIF {
     static func write(to url: URL, fps: Double = 15) -> Int32 {
-        let size = NSSize(width: 640, height: 300), scale = 2
+        let size = NSSize(width: 640, height: 420), scale = 2
         let total = PracticeScript.duration(.convert, tour: true) + 1.6
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         guard let gif = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, Int(total * fps) + 1, nil) else {

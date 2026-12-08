@@ -6,6 +6,8 @@ import SwiftUI
 final class SettingsWindow {
     static let shared = SettingsWindow()
     nonisolated static let smallest = NSSize(width: 720, height: 460)
+    /// The size Settings opens at.
+    nonisolated static let initial = NSSize(width: 940, height: 620)
     nonisolated static let largest = NSSize(width: 1_180, height: 820)
     private var window: NSWindow?
     nonisolated static let sidebarWidth: CGFloat = 240
@@ -63,14 +65,16 @@ final class SettingsWindow {
 
     func show(pane: SettingsPane = .appearance) {
         if window == nil {
-            let window = NSWindow(contentViewController: SettingsContainer(SettingsView(pane: pane)))
-            window.title = L("Impostazioni di Rondelle")
+            // The window gets its final style and size first and its content last: SwiftUI then lays out all of
+            // Settings once, not once for each change (creation, style, size), which took most of the opening.
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.initial),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                  backing: .buffered, defer: true)
             // Sidebar up to the top, as in System Settings, under a transparent title bar; the detail column draws
             // its own bar behind the title (see SettingsView), so scrolled text never runs under «Impostazioni di
             // Rondelle» and the bar ends exactly at the sidebar's edge. Full-size content stays: without it the
             // glass buttons lost their labels on macOS 26+.
             // A little room to resize from the edges, between these two sizes; no full screen and no green button.
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             window.contentMinSize = Self.smallest
             window.contentMaxSize = Self.largest
             window.collectionBehavior.insert(.fullScreenNone)
@@ -78,13 +82,17 @@ final class SettingsWindow {
             window.titlebarAppearsTransparent = true
             window.toolbarStyle = .unified
             window.isReleasedWhenClosed = false
-            window.setContentSize(NSSize(width: 940, height: 620))
+            window.contentViewController = SettingsContainer(SettingsView(pane: pane))
+            window.title = L("Impostazioni di Rondelle")
+            window.setContentSize(Self.initial)
             window.center()
             // Rondelle lives in the menu bar: it shows in the Dock (and gets a menu bar) only while Settings is open.
             NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
                 MainActor.assumeIsolated { NSApp.setActivationPolicy(.accessory) }
             }
             self.window = window
+            SettingsSearch.shared.follow(window)
+            guardEdge(of: window)
         }
         applyTheme()
         if NSApp.mainMenu == nil { NSApp.mainMenu = Self.menu() }
@@ -92,6 +100,97 @@ final class SettingsWindow {
         DockIcon.follow()   // after: the Dock's tile only exists from here, and starts with the bundle's icon
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        // Once SwiftUI has built its split view, and again in case it rebuilt it.
+        for delay in [0, 0.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { SettingsWindow.shared.pinSidebar() } }
+        }
+    }
+
+    /// Dragging the sidebar's edge (or a double click on it) let SwiftUI collapse the sidebar by itself: the window
+    /// kept its width, Rondelle's button still believed the sidebar was there, and the next press slid the pane
+    /// 240 points out of the window. The sidebar can no longer collapse: it goes only with `toggleSidebar`.
+    func pinSidebar() {
+        #if DEBUG
+        // `--test-sidebar-pin` shows what a drag of the edge does to an unpinned sidebar.
+        if ProcessInfo.processInfo.environment["RONDELLE_NO_PIN"] != nil { return }
+        #endif
+        guard let content = window?.contentView else { return }
+        func splits(_ view: NSView) -> [NSSplitView] {
+            ((view as? NSSplitView).map { [$0] } ?? []) + view.subviews.flatMap(splits)
+        }
+        // The outermost split view is sidebar | pane.
+        guard let split = splits(content).first, let controller = split.delegate as? NSSplitViewController,
+              let sidebar = controller.splitViewItems.first else { return }
+        sidebar.canCollapse = false
+        sidebar.minimumThickness = Self.sidebarWidth
+        sidebar.maximumThickness = Self.sidebarWidth
+        // SwiftUI makes the sidebar collapsible again at every change of pane: the pin is put back each time, and a
+        // sidebar that collapsed all the same (while it is meant to be shown) opens again at once.
+        guard pinned !== sidebar else { return }
+        pinned = sidebar
+        pins = [
+            sidebar.observe(\.canCollapse) { item, _ in
+                MainActor.assumeIsolated { if item.canCollapse { item.canCollapse = false } }
+            },
+            sidebar.observe(\.isCollapsed) { item, _ in
+                guard item.isCollapsed else { return }
+                DispatchQueue.main.async { MainActor.assumeIsolated { SettingsWindow.shared.reopenSidebar() } }
+            },
+        ]
+    }
+
+    private weak var pinned: NSSplitViewItem?
+    private var pins: [NSKeyValueObservation] = []
+    /// Presses on the sidebar's edge that never reached the split view (for the tests).
+    private(set) var swallowed = 0
+
+    private var edgeMonitor: Any?
+
+    /// The sidebar's edge cannot be dragged: a press on it never reaches the split view. Dragging it let the sidebar
+    /// collapse by itself, and nothing brought it back (`canCollapse` alone did not stop it on the real window).
+    /// Should it collapse all the same, the next click in the window opens it again.
+    private func guardEdge(of window: NSWindow) {
+        guard edgeMonitor == nil else { return }
+        edgeMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak window] event in
+            MainActor.assumeIsolated {
+                guard let window, event.window === window else { return event }
+                let settings = SettingsWindow.shared
+                guard settings.sidebar.shown, settings.slide == nil else { return event }
+                #if DEBUG
+                // `--test-sidebar-pin` drags the edge with and without this guard.
+                if ProcessInfo.processInfo.environment["RONDELLE_NO_EDGE_GUARD"] != nil { return event }
+                #endif
+                settings.pinSidebar()
+                if event.type == .leftMouseDown, abs(event.locationInWindow.x - Self.sidebarWidth) <= Self.edgeReach {
+                    settings.swallowed += 1
+                    return nil
+                }
+                if event.type == .leftMouseUp { DispatchQueue.main.async { MainActor.assumeIsolated { settings.reopenSidebar() } } }
+                return event
+            }
+        }
+    }
+
+    /// How far from the sidebar's edge a press still grabs it.
+    nonisolated static let edgeReach: CGFloat = 6
+
+    /// The sidebar is meant to be shown but the split view closed it: open again, at its width.
+    func reopenSidebar() {
+        guard sidebar.shown, slide == nil, let (item, split) = sidebarItem else { return }
+        let width = split.arrangedSubviews.first?.frame.width ?? Self.sidebarWidth
+        guard item.isCollapsed || abs(width - Self.sidebarWidth) > 1 else { return }
+        item.isCollapsed = false
+        split.setPosition(Self.sidebarWidth, ofDividerAt: 0)
+    }
+
+    /// For the tests: the sidebar's split view item and its width now.
+    var sidebarItem: (item: NSSplitViewItem, split: NSSplitView)? {
+        guard let content = window?.contentView else { return nil }
+        func splits(_ view: NSView) -> [NSSplitView] {
+            ((view as? NSSplitView).map { [$0] } ?? []) + view.subviews.flatMap(splits)
+        }
+        guard let split = splits(content).first, let item = (split.delegate as? NSSplitViewController)?.splitViewItems.first else { return nil }
+        return (item, split)
     }
 
     /// The menu bar while Settings is open: the app menu and Edit, so ⌘C / ⌘V / ⌘W / ⌘Q work.
@@ -112,6 +211,11 @@ final class SettingsWindow {
         edit.addItem(withTitle: L("Seleziona tutto"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         main.addItem(withTitle: L("Modifica"), action: nil, keyEquivalent: "").submenu = edit
         return main
+    }
+
+    /// The pane scrolls to the first thing the search found in it.
+    func revealFound(in pane: SettingsPane) {
+        if let window { SettingsSearch.shared.reveal(in: pane, of: window) }
     }
 
     /// Settings → Aspetto → Tema delle impostazioni.
@@ -148,7 +252,7 @@ private final class SettingsContainer: NSViewController {
     required init?(coder: NSCoder) { nil }
 
     override func loadView() {
-        view = NSView(frame: NSRect(origin: .zero, size: SettingsWindow.smallest))
+        view = NSView(frame: NSRect(origin: .zero, size: SettingsWindow.initial))
         addChild(host)
         host.view.frame = view.bounds
         host.view.autoresizingMask = [.width, .height]
@@ -226,28 +330,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
          "conversions": "arrow.triangle.2.circlepath", "formats": "tablecells.fill", "privacy": "hand.raised.fill", "about": "info",
          "support": "cup.and.saucer.fill", "help": "questionmark"][rawValue]!
     }
-    /// Words that find this pane from the sidebar search: the labels of its settings (already translated).
-    var keywords: [String] {
-        switch self {
-        case .appearance: return ["Dimensione", "Forma degli spicchi", "Tema", "Colori", "Evidenziazione", "Effetto vetro (Liquid Glass)",
-                                  "Mostra icone", "Animazione di apertura", "Opacità sfondo"]
-        case .behaviour: return ["Tasto da tenere premuto", "Metti in pausa", "Lingua", "Dopo la conversione",
-                                 "Suono al termine", "Mostra il risultato nel Finder", "Avvia Rondelle al login"]
-        case .wheel: return ["Tipo di file", "Converti", "Strumenti", "Condividi", "App e servizi aggiunti"]
-        case .conversions: return ["Qualità JPG/HEIC", "Dimensioni nella ruota (px)", "Dove salvare i file", "Destinazione"]
-        case .formats: return ["Immagini", "Documenti", "Video", "Audio", "Sottotitoli", "PDF", "JPEG", "PNG", "MP4", "MP3", "RAW", "DNG"]
-        case .privacy: return ["Garanzie", "Condivisione", "Cartelle autorizzate", "Cronologia", "Lavori da ricordare"]
-        case .about: return ["Rondelle"]
-        case .support: return ["Offrimi un caffè", "Buy Me a Coffee", "Donazione"]
-        case .help: return ["Problemi", "Contatti", "Email", "Segnala un problema"]
-        }
-    }
-
-    func matches(_ search: String) -> Bool {
-        let text = search.trimmingCharacters(in: .whitespaces)
-        return text.isEmpty || ([title] + keywords.map { L($0) }).contains { $0.localizedStandardContains(text) }
-    }
-
     /// The coloured tile behind the icon, as in System Settings.
     var tint: Color {
         switch self {
@@ -280,7 +362,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @State private var pane: SettingsPane?
-    @State private var search = ""
+    @ObservedObject private var search = SettingsSearch.shared
 
     /// Height of a standard title bar on this macOS version.
     private static let titleBarHeight: CGFloat = {
@@ -292,20 +374,36 @@ struct SettingsView: View {
         _pane = State(initialValue: pane)
     }
 
+    private static var fades: Bool {
+        #if DEBUG
+        // `--test-settings-panes` measures the change of pane with and without the fade.
+        if ProcessInfo.processInfo.environment["RONDELLE_NO_PANE_FADE"] != nil { return false }
+        #endif
+        return Motion.enabled
+    }
+
     /// Groups as in System Settings: what Rondelle does, privacy and information, then support; help is always last.
     private let groups: [[SettingsPane]] = [[.appearance, .behaviour, .wheel, .conversions, .formats], [.privacy, .about], [.support, .help]]
 
     var body: some View {
-        NavigationSplitView {
+        // The sidebar goes only with Rondelle's own button (see `SettingsWindow.pinSidebar`): never by itself.
+        NavigationSplitView(columnVisibility: .constant(.all)) {
             List(selection: $pane) {
                 Section {
                     AppHeader { pane = .about }
                 }
                 ForEach(groups.indices, id: \.self) { index in
                     Section {
-                        ForEach(groups[index].filter { $0.matches(search) }) { item in
+                        ForEach(groups[index].filter { search.finds($0) }) { item in
                             Label {
-                                Text(item.title)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.title)
+                                    // What was found there, when it isn't the pane's own name.
+                                    if let hit = search.firstHit(in: item) {
+                                        Text(hit.others > 0 ? "\(hit.text) +\(hit.others)" : hit.text)
+                                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                }
                             } icon: {
                                 PaneIcon(pane: item)
                             }
@@ -315,18 +413,26 @@ struct SettingsView: View {
                     }
                 }
             }
-            .searchable(text: $search, placement: .sidebar, prompt: L("Cerca"))
-            .onChange(of: search) { _ in
+            .searchable(text: $search.query, placement: .sidebar, prompt: L("Cerca"))
+            .onChange(of: search.query) { _ in
                 // The first matching pane opens by itself, like System Settings.
-                if let first = SettingsPane.allCases.first(where: { $0.matches(search) }), pane.map({ !$0.matches(search) }) ?? true {
+                if let first = SettingsPane.allCases.first(where: { search.finds($0) }), pane.map({ !search.finds($0) }) ?? true {
                     pane = first
                 }
+                SettingsWindow.shared.revealFound(in: pane ?? .appearance)
             }
+            .onChange(of: pane) { pane in SettingsWindow.shared.revealFound(in: pane ?? .appearance) }
             .modifier(ParkedSidebar())
             .withoutSidebarToggle()
             .navigationSplitViewColumnWidth(min: SettingsWindow.sidebarWidth, ideal: SettingsWindow.sidebarWidth, max: SettingsWindow.sidebarWidth)
         } detail: {
-            (pane ?? .appearance).content
+            ZStack {
+                (pane ?? .appearance).content
+                    .id(pane ?? .appearance)
+                    .transition(.opacity)
+            }
+                // A short cross-fade from a pane to the next, instead of a jump.
+                .animation(Self.fades ? Motion.swiftUIQuick : nil, value: pane)
                 .navigationTitle((pane ?? .appearance).title)
                 // The detail's own title bar: starts at the sidebar's edge, and the content begins below it.
                 .safeAreaInset(edge: .top, spacing: 0) {
@@ -343,6 +449,7 @@ struct SettingsView: View {
                 }
         }
         .hidingSidebarForTests { SettingsWindow.shared.toggleSidebar() }
+        .choosingPaneForTests { pane = $0 }
         .frame(minWidth: SettingsWindow.smallest.width - SettingsWindow.sidebarWidth, maxWidth: SettingsWindow.largest.width,
                minHeight: SettingsWindow.smallest.height, maxHeight: SettingsWindow.largest.height)
     }
@@ -415,6 +522,17 @@ private extension View {
         #endif
     }
 
+    /// DEBUG: `--test-settings-panes` opens each pane in turn.
+    @ViewBuilder func choosingPaneForTests(_ choose: @escaping (SettingsPane) -> Void) -> some View {
+        #if DEBUG
+        onReceive(NotificationCenter.default.publisher(for: Notification.Name("RondelleTestPane"))) { note in
+            if let pane = (note.object as? String).flatMap(SettingsPane.init(rawValue:)) { choose(pane) }
+        }
+        #else
+        self
+        #endif
+    }
+
     /// The system's sidebar button is replaced by Rondelle's own, in the detail's title bar (macOS 14+; on 13 both show).
     @ViewBuilder func withoutSidebarToggle() -> some View {
         if #available(macOS 14.0, *) {
@@ -453,6 +571,7 @@ struct SettingsSnapshot: View {
 // MARK: Appearance
 
 private struct AppearancePane: View {
+    @ObservedObject private var found = SettingsSearch.shared
     @AppStorage(Settings.Key.wheelScale) private var scale = 1.0
     @AppStorage(Settings.Key.wheelOpacity) private var opacity = 0.9
     @AppStorage(Settings.Key.accentHex) private var accentHex = Settings.defaultAccentHex
@@ -470,6 +589,10 @@ private struct AppearancePane: View {
     @State private var realSize = false
 
     private let swatches = ["#2BB673", "#FF8C1A", "#FF3B30", "#FF2D92", "#AF52DE", "#007AFF", "#30B0C7", "#34C759", "#8E8E93"]
+
+    private var swatchNames: [String] {
+        [L("Verde smeraldo"), L("Arancione"), L("Rosso"), L("Rosa"), L("Viola"), L("Blu"), L("Turchese"), L("Verde"), L("Grigio")]
+    }
 
     private var accent: Binding<Color> {
         Binding(get: { Color(nsColor: NSColor(hex: accentHex) ?? Settings.accentColor) },
@@ -490,10 +613,10 @@ private struct AppearancePane: View {
                     Spacer()
                 }
             }
-            Section(L("Ruota (la ruota)")) {
+            Section(HL("Ruota (la ruota)")) {
                 // While dragging the slider, a blank wheel at real size appears beside this window.
                 Slider(value: $scale, in: 0.6...1.6, step: 0.05) {
-                    Text(L("Dimensione"))
+                    Text(HL("Dimensione"))
                 } minimumValueLabel: { Image(systemName: "circle").font(.caption2) }
                   maximumValueLabel: { Image(systemName: "circle").font(.title3) }
                   onEditingChanged: { editing in
@@ -503,66 +626,63 @@ private struct AppearancePane: View {
                       if SizePreview.shared.isVisible { SizePreview.shared.show(autoHide: !realSize) }
                   }
                 LabeledContent("\(Int(scale * 100))% · \(Int(WheelController.size(for: 8, scale: scale))) pt") {
-                    Toggle(L("Grandezza reale"), isOn: $realSize)
+                    Toggle(HL("Grandezza reale"), isOn: $realSize)
                         .toggleStyle(.button)
                         .onChange(of: realSize) { on in on ? SizePreview.shared.show() : SizePreview.shared.hide() }
                 }
                 .foregroundStyle(.secondary)
-                Slider(value: $opacity, in: 0.3...1, step: 0.05) { Text(liquidGlass && glassAvailable ? L("Tinta del vetro") : L("Opacità sfondo")) }
+                Slider(value: $opacity, in: 0.3...1, step: 0.05) { Text(liquidGlass && glassAvailable ? HL("Tinta del vetro") : HL("Opacità sfondo")) }
                 Toggle(isOn: $liquidGlass) {
-                    Text(L("Effetto vetro (Liquid Glass)"))
-                    Text(glassAvailable ? L("Lo sfondo della ruota lascia intravedere ciò che c'è dietro.")
-                                        : L("Disponibile da macOS 26."))
+                    Text(HL("Effetto vetro (Liquid Glass)"))
+                    Text(glassAvailable ? HL("Lo sfondo della ruota lascia intravedere ciò che c'è dietro.")
+                                        : HL("Disponibile da macOS 26."))
                 }
                 .disabled(!glassAvailable)
             }
-            Section(L("Forma")) {
-                Picker(L("Forma degli spicchi"), selection: $wheelShape) {
+            Section(HL("Forma")) {
+                Picker(HL("Forma degli spicchi"), selection: $wheelShape) {
                     ForEach(WheelShape.allCases) { Text($0.label).tag($0) }
                 }
                 .onChange(of: wheelShape) { _ in
                     if SizePreview.shared.isVisible { SizePreview.shared.show(autoHide: !realSize) }
                 }
             }
-            Section(L("Colori")) {
-                Picker(L("Tema della ruota"), selection: $theme) {
+            Section(HL("Colori")) {
+                Picker(HL("Tema della ruota"), selection: $theme) {
                     ForEach(WheelTheme.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                LabeledContent(L("Evidenziazione")) {
+                LabeledContent(HL("Evidenziazione")) {
                     HStack(spacing: 7) {
-                        ForEach(swatches, id: \.self) { hex in
-                            Circle()
-                                .fill(Color(nsColor: NSColor(hex: hex)!).gradient)
-                                .frame(width: 18, height: 18)
-                                .overlay(Circle().strokeBorder(.white, lineWidth: accentHex == hex ? 2 : 0))
-                                .shadow(color: .black.opacity(accentHex == hex ? 0.3 : 0), radius: 2)
-                                .onTapGesture { accentHex = hex }
+                        ForEach(swatches.indices, id: \.self) { index in
+                            Swatch(hex: swatches[index], name: swatchNames[index], selected: accentHex == swatches[index]) {
+                                accentHex = swatches[index]
+                            }
                         }
                         ColorPicker("", selection: accent, supportsOpacity: false).labelsHidden()
                     }
                 }
             }
-            Section(L("Dettagli")) {
-                Toggle(L("Mostra icone"), isOn: $showIcons)
-                Toggle(L("Animazione di apertura"), isOn: $animate)
-                Toggle(L("Tocco sul trackpad passando sulle voci"), isOn: $hoverHaptic)
+            Section(HL("Dettagli")) {
+                Toggle(HL("Mostra icone"), isOn: $showIcons)
+                Toggle(HL("Animazione di apertura"), isOn: $animate)
+                Toggle(HL("Tocco sul trackpad passando sulle voci"), isOn: $hoverHaptic)
                 if hoverHaptic {
-                    Picker(L("Intensità del tocco"), selection: $hapticStrength) {
+                    Picker(HL("Intensità del tocco"), selection: $hapticStrength) {
                         ForEach(HapticStrength.allCases) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .onChange(of: hapticStrength) { _ in HoverFeedback.play() }   // feel it right away
                 }
-                Toggle(L("Clic sonoro passando sulle voci"), isOn: $hoverSound)
+                Toggle(HL("Clic sonoro passando sulle voci"), isOn: $hoverSound)
                 if hoverSound {
                     Slider(value: $hoverVolume, in: 0.05...1, onEditingChanged: { editing in
                         if !editing { HoverFeedback.play() }   // hear the new volume
-                    }) { Text(L("Volume del clic")) }
+                    }) { Text(HL("Volume del clic")) }
                 }
             }
-            Section(L("Finestra delle impostazioni")) {
-                Picker(L("Tema delle impostazioni"), selection: $settingsTheme) {
+            Section(HL("Finestra delle impostazioni")) {
+                Picker(HL("Tema delle impostazioni"), selection: $settingsTheme) {
                     ForEach(WheelTheme.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
@@ -577,6 +697,34 @@ private struct AppearancePane: View {
     }
 }
 
+/// One colour of «Evidenziazione»: a real button (keyboard, VoiceOver) that grows a little under the pointer.
+private struct Swatch: View {
+    let hex: String
+    let name: String
+    let selected: Bool
+    let choose: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: choose) {
+            Circle()
+                .fill(Color(nsColor: NSColor(hex: hex) ?? .gray).gradient)
+                .frame(width: 18, height: 18)
+                .overlay(Circle().strokeBorder(.white, lineWidth: selected ? 2 : 0))
+                .shadow(color: .black.opacity(selected ? 0.3 : 0), radius: 2)
+                .scaleEffect(hovered ? 1.18 : 1)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if Motion.enabled { withAnimation(Motion.swiftUIQuick) { hovered = inside } } else { hovered = inside }
+        }
+        .help(name)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
 /// The real WheelView (with Liquid Glass when enabled); `token` changes whenever a setting does.
 struct WheelPreview: NSViewRepresentable {
     var actions: [WheelAction]
@@ -584,6 +732,9 @@ struct WheelPreview: NSViewRepresentable {
     /// The segment drawn as if the pointer were over it, and which wheel it is (the tutorial changes both).
     var highlight: Int? = 0
     var mode: WheelMode = .tools
+    /// The glass is drawn behind by whoever shows the wheel (the tutorial): NSGlassEffectView cuts its shadow in a square,
+    /// which shows as a grey rectangle over the tutorial's light disc.
+    var glassOutside = false
 
     static let sample: [WheelAction] = [
         .each("Comprimi", "arrow.down.circle") { _ in [] },
@@ -613,7 +764,9 @@ struct WheelPreview: NSViewRepresentable {
         view.previewHighlight = actions.isEmpty ? nil : highlight
         container.subviews.filter { !($0 is WheelView) }.forEach { $0.removeFromSuperview() }
         view.glassBackground = false
-        if #available(macOS 26.0, *), Settings.liquidGlass {
+        if #available(macOS 26.0, *), Settings.liquidGlass, glassOutside {
+            view.glassBackground = true
+        } else if #available(macOS 26.0, *), Settings.liquidGlass {
             let glass = NSGlassEffectView(frame: WheelView.glassRect(in: container.bounds))
             glass.cornerRadius = glass.frame.width / 2
             // The container may still be getting its final size: measure again once SwiftUI has laid it out.
@@ -635,12 +788,14 @@ struct WheelPreview: NSViewRepresentable {
 // MARK: Behaviour
 
 private struct BehaviourPane: View {
+    @ObservedObject private var found = SettingsSearch.shared
     @AppStorage(Settings.Key.convertKeys) private var convertKeys = "shift"
     @AppStorage(Settings.Key.toolsKeys) private var toolsKeys = "option+shift"
     @AppStorage(Settings.Key.shareKeys) private var shareKeys = "control+shift"
     @AppStorage(Settings.Key.paused) private var paused = false
     @State private var shortcutHelp = false
     @AppStorage(Settings.Key.revealInFinder) private var reveal = true
+    @AppStorage(FormatSettings.translatedPDFLayoutKey) private var translatedPDFLayout = true
     @AppStorage(Settings.Key.playSound) private var sound = false
     @AppStorage(Settings.Key.completionStyle) private var completion = CompletionStyle.ring
     @AppStorage(Settings.Key.showResultCard) private var resultCard = true
@@ -649,7 +804,7 @@ private struct BehaviourPane: View {
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
 
-    private func keysPicker(_ title: String, _ selection: Binding<String>) -> some View {
+    private func keysPicker(_ title: LocalizedStringKey, _ selection: Binding<String>) -> some View {
         Picker(title, selection: selection) {
             ForEach(KeyCombo.all) { Text($0.label).tag($0.rawValue) }
         }
@@ -658,27 +813,26 @@ private struct BehaviourPane: View {
     var body: some View {
         Form {
             Section {
-                keysPicker(L("Ruota «Converti»"), $convertKeys)
-                keysPicker(L("Ruota «Strumenti»"), $toolsKeys)
-                keysPicker(L("Ruota «Condividi»"), $shareKeys)
+                keysPicker(HL("Ruota «Converti»"), $convertKeys)
+                keysPicker(HL("Ruota «Strumenti»"), $toolsKeys)
+                keysPicker(HL("Ruota «Condividi»"), $shareKeys)
                 if Set([convertKeys, toolsKeys, shareKeys]).count < 3 {
-                    Label(L("Due ruote hanno gli stessi tasti: si apre solo la prima."), systemImage: "exclamationmark.triangle.fill")
+                    Label(HL("Due ruote hanno gli stessi tasti: si apre solo la prima."), systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                 }
-                Toggle(L("Metti in pausa Rondelle"), isOn: $paused)
+                Toggle(HL("Metti in pausa Rondelle"), isOn: $paused)
             } header: {
-                Text(L("Tasti da tenere premuti mentre trascini"))
+                Text(HL("Tasti da tenere premuti mentre trascini"))
             } footer: {
-                Text(L("Al massimo due tasti per ruota. ⌘ Command e ⌥ Option cambiano anche ciò che fa il Finder se rilasci fuori dalla ruota (sposta / copia). Senza trascinare: clic destro sui file nel Finder → Servizi → Rondelle."))
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(HL("Al massimo due tasti per ruota. ⌘ Command e ⌥ Option cambiano anche ciò che fa il Finder se rilasci fuori dalla ruota (sposta / copia). Senza trascinare: clic destro sui file nel Finder → Servizi → Rondelle."))
+                    .settingsFootnote()
             }
             Section {
-                LabeledContent(L("Ruota «Converti»"), value: "⌘ ⇧ V")
-                LabeledContent(L("Ruota «Strumenti»"), value: "⌘ ⇧ M")
-                LabeledContent(L("Ruota «Condividi»"), value: "⌘ ⇧ X")
+                LabeledContent(HL("Ruota «Converti»"), value: "⌘ ⇧ V")
+                LabeledContent(HL("Ruota «Strumenti»"), value: "⌘ ⇧ M")
+                LabeledContent(HL("Ruota «Condividi»"), value: "⌘ ⇧ X")
                 HStack {
-                    Button(L("Cambia le scorciatoie…")) {
+                    Button(HL("Cambia le scorciatoie…")) {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") { NSWorkspace.shared.open(url) }
                     }
                     .rondelleButton()
@@ -688,14 +842,13 @@ private struct BehaviourPane: View {
                         .popover(isPresented: $shortcutHelp, arrowEdge: .bottom) { ShortcutHelp() }
                 }
             } header: {
-                Text(L("Senza trascinare: file selezionati nel Finder"))
+                Text(HL("Senza trascinare: file selezionati nel Finder"))
             } footer: {
-                Text(L("Poi ← → per scegliere, ↓ ↑ per le varianti, Invio per confermare, Tab per cambiare ruota, Esc per chiudere. Le scorciatoie si cambiano in Impostazioni di Sistema → Tastiera → Abbreviazioni → Servizi → File e cartelle."))
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(HL("Poi ← → per scegliere, ↓ ↑ per le varianti, Invio per confermare, Tab per cambiare ruota, Esc per chiudere. Le scorciatoie si cambiano in Impostazioni di Sistema → Tastiera → Abbreviazioni → Servizi → File e cartelle."))
+                    .settingsFootnote()
             }
             Section {
-                Picker(L("Lingua di Rondelle"), selection: $language) {
+                Picker(HL("Lingua di Rondelle"), selection: $language) {
                     Text(L("Come macOS")).tag("")
                     Text("Italiano").tag("it")
                     Text("English").tag("en")
@@ -706,32 +859,42 @@ private struct BehaviourPane: View {
                     languageChanged = true
                 }
                 if languageChanged {
-                    LabeledContent(L("La nuova lingua vale dal prossimo avvio.")) {
-                        Button(L("Riavvia Rondelle")) { Settings.relaunch() }.rondelleButton()
+                    LabeledContent(HL("La nuova lingua vale dal prossimo avvio.")) {
+                        Button(HL("Riavvia Rondelle")) { Settings.relaunch() }.rondelleButton()
                     }
                 }
             } header: {
-                Text(L("Lingua"))
+                Text(HL("Lingua"))
             }
-            Section(L("Dopo la conversione")) {
-                Toggle(L("Mostra il risultato nel Finder"), isOn: $reveal)
-                Toggle(L("Scheda con il risultato, trascinabile e annullabile"), isOn: $resultCard)
-                Toggle(L("Suono al termine"), isOn: $sound)
-                LabeledContent(L("Animazione al termine")) {
+            if #available(macOS 15.0, *) {
+                Section {
+                    Toggle(HL("PDF tradotti: mantieni l'impaginazione"), isOn: $translatedPDFLayout)
+                } header: {
+                    Text(HL("Traduci"))
+                } footer: {
+                    Text(HL("Le stesse pagine con il testo tradotto al suo posto. Spento: solo il testo, su pagine semplici."))
+                        .settingsFootnote()
+                }
+            }
+            Section(HL("Dopo la conversione")) {
+                Toggle(HL("Mostra il risultato nel Finder"), isOn: $reveal)
+                Toggle(HL("Scheda con il risultato, trascinabile e annullabile"), isOn: $resultCard)
+                Toggle(HL("Suono al termine"), isOn: $sound)
+                LabeledContent(HL("Animazione al termine")) {
                     HStack {
                         Picker("", selection: $completion) {
                             ForEach(CompletionStyle.allCases) { Text($0.label).tag($0) }
                         }
                         .labelsHidden()
                         .fixedSize()
-                        Button(L("Prova")) { CompletionAnimation.play(style: completion) }
+                        Button(HL("Prova")) { CompletionAnimation.play(style: completion) }
                             .rondelleButton()
                             .disabled(completion == .none)
                     }
                 }
             }
-            Section(L("Avvio")) {
-                Toggle(L("Avvia Rondelle al login"), isOn: $launchAtLogin)
+            Section(HL("Avvio")) {
+                Toggle(HL("Avvia Rondelle al login"), isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { enabled in
                         do {
                             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
@@ -780,6 +943,14 @@ private struct ShortcutHelp: View {
 // MARK: Wheel (customise actions)
 
 private struct WheelPane: View {
+    @ObservedObject private var found = SettingsSearch.shared
+    /// «⌥⇧» from «⌥ Option + ⇧ Shift»; the whole label for keys that have no symbol.
+    static func symbols(_ mode: WheelMode) -> String {
+        let label = Settings.keys(for: mode).label
+        let symbols = label.filter { !$0.isLetter && !$0.isNumber && !$0.isWhitespace && $0 != "+" }
+        return symbols.isEmpty ? label : symbols
+    }
+
     struct Row: Identifiable, Equatable {
         let id: String
         let title: String
@@ -800,44 +971,46 @@ private struct WheelPane: View {
         Form {
             Section {
                 if mode != .share {   // the share wheel is the same for every kind of file
-                    Picker(L("Tipo di file"), selection: $kindIndex) {
+                    Picker(HL("Tipo di file"), selection: $kindIndex) {
                         ForEach(WheelConfig.kinds.indices, id: \.self) { Text(WheelConfig.kinds[$0].label).tag($0) }
                     }
                 }
-                Picker(L("Ruota (la ruota)"), selection: $mode) {
-                    Text(L("Converti (%@)", Settings.keys(for: .convert).label)).tag(WheelMode.convert)
-                    Text(L("Strumenti (%@)", Settings.keys(for: .tools).label)).tag(WheelMode.tools)
-                    Text(L("Condividi (%@)", Settings.keys(for: .share).label)).tag(WheelMode.share)
+                // The keys as symbols only (⇧, ⌥⇧): with their names the three choices filled the row from edge to
+                // edge. The names are in Comportamento, and in the tooltip here.
+                Picker(HL("Ruota (la ruota)"), selection: $mode) {
+                    Text(L("Converti (%@)", Self.symbols(.convert))).tag(WheelMode.convert)
+                    Text(L("Strumenti (%@)", Self.symbols(.tools))).tag(WheelMode.tools)
+                    Text(L("Condividi (%@)", Self.symbols(.share))).tag(WheelMode.share)
                 }
                 .pickerStyle(.segmented)
+                .help([WheelMode.convert, .tools, .share].map { Settings.keys(for: $0).label }.joined(separator: "  ·  "))
                 if mode == .tools {
-                    Picker(L("Stile della ruota Strumenti"), selection: $style) {
+                    Picker(HL("Stile della ruota Strumenti"), selection: $style) {
                         ForEach(WheelStyle.allCases) { Text($0.label).tag($0) }
                     }
                     .onChange(of: style) { _ in load() }
-                    Text(style.detail).font(.caption).foregroundStyle(.secondary)
+                    Text(HT(style.detail)).font(.caption).foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } footer: {
-                Text(L("Spunta le azioni da mostrare e trascinale per cambiare l'ordine: la prima è in alto, le altre seguono in senso orario. Una ruota con meno voci è più facile da centrare."))
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(HL("Spunta le azioni da mostrare e trascinale per cambiare l'ordine: la prima è in alto, le altre seguono in senso orario. Una ruota con meno voci è più facile da centrare."))
+                    .settingsFootnote()
             }
             if mode == .share {
                 Section {
                     ForEach(added) { target in
                         LabeledContent {
-                            Button(L("Rimuovi")) { ShareTargets.remove(target); added = ShareTargets.all; load() }
+                            Button(HL("Rimuovi")) { ShareTargets.remove(target); added = ShareTargets.all; load() }
                                 .rondelleButton()
                         } label: {
                             Label(target.title, systemImage: target.kind == .app ? "app" : "square.and.arrow.up.on.square")
                         }
                     }
                     HStack {
-                        Button(L("Aggiungi un'app…")) { ShareTargets.chooseApp(); added = ShareTargets.all; load() }
+                        Button(HL("Aggiungi un'app…")) { ShareTargets.chooseApp(); added = ShareTargets.all; load() }
                             .rondelleButton()
-                        Menu(L("Aggiungi un servizio di macOS")) {
+                        Menu(HL("Aggiungi un servizio di macOS")) {
                             ForEach(services, id: \.self) { title in
                                 Button(title) {
                                     ShareTargets.add(.init(kind: .service, title: title, id: title))
@@ -850,11 +1023,10 @@ private struct WheelPane: View {
                         .onAppear { services = ShareTargets.availableServices() }
                     }
                 } header: {
-                    Text(L("App e servizi aggiunti"))
+                    Text(HL("App e servizi aggiunti"))
                 } footer: {
-                    Text(L("Un'app con la sua estensione di condivisione (come Telegram) apre la scelta del contatto; le altre si aprono con i file negli appunti, da incollare con ⌘V."))
-                        .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(HL("Un'app con la sua estensione di condivisione (come Telegram) apre la scelta del contatto; le altre si aprono con i file negli appunti, da incollare con ⌘V."))
+                        .settingsFootnote()
                 }
             }
             Section {
@@ -866,20 +1038,21 @@ private struct WheelPane: View {
                                 Image(systemName: row.symbol ?? "textformat")
                                     .frame(width: 20)
                                     .foregroundStyle(row.visible ? Color.accentColor : .secondary)
-                                Text(row.title).foregroundStyle(row.visible ? .primary : .secondary)
+                                Text(HT(row.title)).foregroundStyle(row.visible ? .primary : .secondary)
                                 Spacer()
                                 Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary)
                             }
                         }
                         .onMove { rows.move(fromOffsets: $0, toOffset: $1) }
                     }
-                    .frame(minHeight: 300)
+                    // As tall as its rows (never shorter than the preview next to it): no empty space under the list.
+                    .frame(height: max(CGFloat(rows.count) * 24 + 16, 240))
                     VStack(spacing: 8) {
                         WheelPreview(actions: previewActions, token: rows.map { "\($0.id)\($0.visible)" }.joined())
                             .frame(width: 180, height: 180)
-                        Text(L("%@ azioni visibili", rows.filter(\.visible).count))
+                        Text(HL("%@ azioni visibili", rows.filter(\.visible).count))
                             .font(.caption).foregroundStyle(.secondary)
-                        Button(L("Ripristina questa ruota")) {
+                        Button(HL("Ripristina questa ruota")) {
                             WheelConfig.save(.init(), kind, mode)
                             load()
                         }
@@ -889,10 +1062,18 @@ private struct WheelPane: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear(perform: load)
+        .onAppear { showFound(); load() }
+        .onChange(of: found.query) { _ in showFound() }
         .onChange(of: kindIndex) { _ in load() }
         .onChange(of: mode) { _ in load() }
         .onChange(of: rows) { _ in save() }
+    }
+
+    /// The search found an action: its kind of file and its wheel.
+    private func showFound() {
+        guard let target = found.wheelTarget else { return }
+        if let kind = target.kind, target.mode != .share { kindIndex = kind }
+        if let mode = target.mode { self.mode = mode }
     }
 
     private var previewActions: [WheelAction] {
@@ -925,6 +1106,7 @@ private struct WheelPane: View {
 
 /// General options, then one page per output format (FormatSettings), with a list on the left as in the main sidebar.
 private struct ConversionsPane: View {
+    @ObservedObject private var found = SettingsSearch.shared
     @State private var page = "general"
 
     init() {
@@ -936,16 +1118,20 @@ private struct ConversionsPane: View {
 
     var body: some View {
         HStack(spacing: 0) {
+            ScrollViewReader { list in
             List(selection: $page) {
-                Label(L("Generale"), systemImage: "gearshape").tag("general")
+                Label(HL("Generale"), systemImage: "gearshape").tag("general")
                 ForEach(FormatSettings.groups, id: \.title) { group in
-                    Section(L(group.title)) {
-                        ForEach(group.formats, id: \.self) { Text(L($0)).tag($0) }
+                    Section(HL(group.title)) {
+                        ForEach(group.formats, id: \.self) { Text(HL($0)).tag($0).id($0) }
                     }
                 }
             }
             .listStyle(.sidebar)
             .frame(width: 170)
+            .onAppear { if let found = found.conversionsPage { list.scrollTo(found) } }
+            .onChange(of: found.query) { _ in if let found = found.conversionsPage { list.scrollTo(found) } }
+            }
             Divider()
             if page == "general" {
                 GeneralConversions()
@@ -953,11 +1139,14 @@ private struct ConversionsPane: View {
                 FormatOptions(format: page).id(page)
             }
         }
+        .onAppear { if let found = found.conversionsPage { page = found } }
+        .onChange(of: found.query) { _ in if let found = found.conversionsPage { page = found } }
     }
 }
 
 /// Settings → Conversioni → one output format.
 private struct FormatOptions: View {
+    @ObservedObject private var found = SettingsSearch.shared
     let format: String
     @AppStorage private var keepMetadata: Bool
     @AppStorage private var maxSide: Int
@@ -993,60 +1182,61 @@ private struct FormatOptions: View {
         Form {
             Section {
                 if isImage {
-                    Toggle(L("Mantieni i metadati (data, fotocamera, posizione)"), isOn: $keepMetadata)
-                    Picker(L("Dimensioni"), selection: $maxSide) {
+                    Toggle(HL("Mantieni i metadati (data, fotocamera, posizione)"), isOn: $keepMetadata)
+                    Picker(HL("Dimensioni"), selection: $maxSide) {
                         ForEach(FormatSettings.sideChoices, id: \.self) { side in
                             Text(side == 0 ? L("Originali") : L("Lato lungo fino a %@ px", side)).tag(side)
                         }
                     }
                     if FormatSettings.imageQualityFormats.contains(format) {
                         Slider(value: $quality, in: 0.3...1, step: 0.05) {
-                            Text(L("Qualità %@%%", Int(quality * 100)))
+                            Text(HL("Qualità %@%%", Int(quality * 100)))
                         }
                     }
                 } else if format == "PDF → immagini" {
-                    Picker(L("Risoluzione delle pagine"), selection: $dpi) {
+                    Picker(HL("Risoluzione delle pagine"), selection: $dpi) {
                         ForEach(FormatSettings.dpiChoices, id: \.self) { Text("\($0) dpi").tag($0) }
                     }
                 } else if FormatSettings.videoFormats.contains(format) {
-                    Picker(L("Qualità"), selection: $videoQuality) {
+                    Picker(HL("Qualità"), selection: $videoQuality) {
                         ForEach(FormatSettings.VideoQuality.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
                     }
-                    Toggle(L("Mantieni i metadati (data, dispositivo, posizione)"), isOn: $keepMetadata)
+                    Toggle(HL("Mantieni i metadati (data, dispositivo, posizione)"), isOn: $keepMetadata)
                 } else if format == "GIF animata" {
-                    Picker(L("Larghezza massima"), selection: $gifWidth) {
+                    Picker(HL("Larghezza massima"), selection: $gifWidth) {
                         ForEach(FormatSettings.gifWidths, id: \.self) { Text("\($0) px").tag($0) }
                     }
-                    Picker(L("Fotogrammi al secondo"), selection: $gifFPS) {
+                    Picker(HL("Fotogrammi al secondo"), selection: $gifFPS) {
                         ForEach(FormatSettings.gifRates, id: \.self) { Text("\($0)").tag($0) }
                     }
                 } else if format == "M4A" {
-                    Toggle(L("Mantieni i metadati (titolo, artista, copertina)"), isOn: $keepMetadata)
+                    Toggle(HL("Mantieni i metadati (titolo, artista, copertina)"), isOn: $keepMetadata)
                 } else if format == "MP3" {
-                    Picker(L("Qualità"), selection: $mp3) {
+                    Picker(HL("Qualità"), selection: $mp3) {
                         ForEach(FormatSettings.MP3Quality.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
                     }
                 } else if format == "CSV" {
-                    Picker(L("Separatore"), selection: $csvSeparator) {
+                    Picker(HL("Separatore"), selection: $csvSeparator) {
                         Text(L("Virgola ( , )")).tag(",")
                         Text(L("Punto e virgola ( ; )")).tag(";")
                     }
                     .pickerStyle(.segmented)
-                    Toggle(L("Segno UTF-8 all'inizio (accenti corretti in Excel)"), isOn: $csvBOM)
+                    Toggle(HL("Segno UTF-8 all'inizio (accenti corretti in Excel)"), isOn: $csvBOM)
                 } else if format == "WAV" || format == "AIFF" {
-                    Picker(L("Profondità"), selection: $bits) {
+                    Picker(HL("Profondità"), selection: $bits) {
                         Text(L("16 bit (CD)")).tag(16)
                         Text(L("24 bit (studio)")).tag(24)
                     }
                     .pickerStyle(.segmented)
                 }
             } header: {
-                Text(L("Impostazioni %@", L(format)))
+                Text(HL("Impostazioni %@", L(format)))
             } footer: {
-                Text(note).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                Text(HT(note))
+                    .settingsFootnote()
             }
             Section {
-                Button(L("Ripristina i valori predefiniti")) {
+                Button(HL("Ripristina i valori predefiniti")) {
                     FormatSettings.reset(format)
                     keepMetadata = true; maxSide = 0; quality = Double(Settings.imageQuality)
                     videoQuality = FormatSettings.VideoQuality.original.rawValue; dpi = 150; gifWidth = 480; gifFPS = 10
@@ -1072,6 +1262,7 @@ private struct FormatOptions: View {
 }
 
 private struct GeneralConversions: View {
+    @ObservedObject private var found = SettingsSearch.shared
     @AppStorage(Settings.Key.imageQuality) private var quality = 0.9
     @AppStorage(Settings.Key.imageSizes) private var sizes = "1920, 480"
     @AppStorage(Settings.Key.targetMB) private var targetMB = "1"
@@ -1081,36 +1272,35 @@ private struct GeneralConversions: View {
     var body: some View {
         Form {
             Section {
-                Slider(value: $quality, in: 0.3...1, step: 0.05) { Text(L("Qualità JPG/HEIC")) }
-                LabeledContent(L("Dimensioni nella ruota (px)")) {
+                Slider(value: $quality, in: 0.3...1, step: 0.05) { Text(HL("Qualità JPG/HEIC")) }
+                LabeledContent(HL("Dimensioni nella ruota (px)")) {
                     TextField("", text: $sizes).labelsHidden().multilineTextAlignment(.trailing).frame(width: 180)
                 }
-                LabeledContent(L("«Peso…» propone (MB)")) {
+                LabeledContent(HL("«Peso…» propone (MB)")) {
                     TextField("", text: $targetMB).labelsHidden().multilineTextAlignment(.trailing).frame(width: 80)
                 }
             } header: {
-                Text(L("Immagini"))
+                Text(HL("Immagini"))
             } footer: {
-                Text(L("Qualità %@%% (più alta = file più grandi). Dimensioni: fino a 4 valori separati da virgola, es. 2560, 1920, 1080, 480 — attuali: %@.", Int(quality * 100),
+                Text(HL("Qualità %@%% (più alta = file più grandi). Dimensioni: fino a 4 valori separati da virgola, es. 2560, 1920, 1080, 480 — attuali: %@.", Int(quality * 100),
                        Settings.imageSizes.isEmpty ? L("nessuna") : Settings.imageSizes.map { "\($0)px" }.joined(separator: ", ")))
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .settingsFootnote()
             }
-            Section(L("Dove salvare i file")) {
-                Picker(L("Destinazione"), selection: $location) {
+            Section(HL("Dove salvare i file")) {
+                Picker(HL("Destinazione"), selection: $location) {
                     Text(L("Accanto all'originale")).tag(SaveLocation.besideOriginal)
                     Text(L("In una cartella fissa")).tag(SaveLocation.folder)
                 }
                 .pickerStyle(.radioGroup)
                 if location == .folder {
-                    LabeledContent(folderPath.isEmpty ? L("Nessuna cartella scelta") : displayPath(folderPath)) {
-                        Button(L("Scegli…")) { chooseFolder() }.rondelleButton()
+                    LabeledContent(folderPath.isEmpty ? HL("Nessuna cartella scelta") : HT(displayPath(folderPath))) {
+                        Button(HL("Scegli…")) { chooseFolder() }.rondelleButton()
                     }
                     .foregroundStyle(folderPath.isEmpty ? .red : .primary)
                 }
             }
             Section {
-                Button(L("Ripristina tutte le impostazioni predefinite"), role: .destructive) {
+                Button(HL("Ripristina tutte le impostazioni predefinite"), role: .destructive) {
                     Settings.resetAll()
                     WheelConfig.resetAll()
                     FormatSettings.resetAll()
@@ -1132,6 +1322,7 @@ private struct GeneralConversions: View {
 // MARK: Privacy
 
 private struct PrivacyPane: View {
+    @ObservedObject private var found = SettingsSearch.shared
     @State private var folders = FolderAccess.allowedFolders
     @AppStorage(Settings.Key.shareWithoutMetadata) private var shareWithoutMetadata = true
     @AppStorage(Settings.Key.removeLocation) private var removeLocation = true
@@ -1140,59 +1331,65 @@ private struct PrivacyPane: View {
     /// The stored jobs themselves: the count below follows «Svuota cronologia», here or in the menu bar.
     @AppStorage(JobHistory.key) private var history = Data()
 
+    /// One guarantee: the icons share a column, so the five texts start at the same point.
+    private func guarantee(_ text: LocalizedStringKey, _ symbol: String) -> some View {
+        Label {
+            Text(text)
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 24)
+        }
+    }
+
     var body: some View {
         Form {
-            Section(L("Garanzie")) {
-                Label(L("Nessun dato raccolto in automatico, nessun tracciamento"), systemImage: "checkmark.shield")
-                Label(L("Le conversioni non accedono a Internet (bloccato dalla sandbox di macOS)"), systemImage: "wifi.slash")
-                Label(L("Un messaggio parte solo se lo invii tu da Aiuto e contatti, mai con file"), systemImage: "paperplane")
-                Label(L("Tutto avviene su questo Mac, anche OCR e rimozione sfondo"), systemImage: "laptopcomputer")
-                Label(L("Nessun accesso a fotocamera, microfono, posizione, contatti, Foto"), systemImage: "eye.slash")
+            Section(HL("Garanzie")) {
+                guarantee(HL("Nessun dato raccolto in automatico, nessun tracciamento"), "checkmark.shield")
+                guarantee(HL("Le conversioni non accedono a Internet (bloccato dalla sandbox di macOS)"), "wifi.slash")
+                guarantee(HL("Un messaggio parte solo se lo invii tu da Aiuto e contatti, mai con file"), "paperplane")
+                guarantee(HL("Tutto avviene su questo Mac, anche OCR e rimozione sfondo"), "laptopcomputer")
+                guarantee(HL("Nessun accesso a fotocamera, microfono, posizione, contatti, Foto"), "eye.slash")
             }
             Section {
-                Toggle(L("Cerca aggiornamenti automaticamente"), isOn: $checkUpdates)
+                Toggle(HL("Cerca aggiornamenti automaticamente"), isOn: $checkUpdates)
             } header: {
-                Text(L("Aggiornamenti"))
+                Text(HL("Aggiornamenti"))
             } footer: {
-                Text(L("Una volta al giorno un piccolo processo separato chiede a GitHub qual è l'ultima versione. Non invia file né dati personali, ma GitHub vede l'indirizzo IP del Mac. L'aggiornamento non si installa da solo: lo scarichi dalla pagina che si apre."))
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(HL("Una volta al giorno un piccolo processo separato chiede a GitHub qual è l'ultima versione. Non invia file né dati personali, ma GitHub vede l'indirizzo IP del Mac. L'aggiornamento non si installa da solo: lo scarichi dalla pagina che si apre."))
+                    .settingsFootnote()
             }
             Section {
-                Toggle(L("Togli la posizione GPS da foto e video convertiti"), isOn: $removeLocation)
+                Toggle(HL("Togli la posizione GPS da foto e video convertiti"), isOn: $removeLocation)
             } header: {
-                Text(L("Posizione"))
+                Text(HL("Posizione"))
             } footer: {
-                Text(L("Vale per ogni conversione e strumento (anche con «Mantieni i metadati»): data e fotocamera restano, il punto in cui è stata scattata la foto o girato il video no."))
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(HL("Vale per ogni conversione e strumento (anche con «Mantieni i metadati»): data e fotocamera restano, il punto in cui è stata scattata la foto o girato il video no."))
+                    .settingsFootnote()
             }
             Section {
-                Toggle(L("Condividi senza posizione e metadati"), isOn: $shareWithoutMetadata)
+                Toggle(HL("Condividi senza posizione e metadati"), isOn: $shareWithoutMetadata)
             } header: {
-                Text(L("Condivisione"))
+                Text(HL("Condivisione"))
             } footer: {
-                Text(L("Dalla ruota «Condividi» foto, video, audio e PDF partono come copie senza posizione GPS, dispositivo, date e autore; gli originali non cambiano. Rondelle non invia nulla: passa i file a macOS o all'app che scegli."))
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(HL("Dalla ruota «Condividi» foto, video, audio e PDF partono come copie senza posizione GPS, dispositivo, date e autore; gli originali non cambiano. Rondelle non invia nulla: passa i file a macOS o all'app che scegli."))
+                    .settingsFootnote()
             }
-            Section(L("Cartelle autorizzate")) {
+            Section(HL("Cartelle autorizzate")) {
                 if folders.isEmpty {
-                    Text(L("Nessuna")).foregroundStyle(.secondary)
+                    Text(HL("Nessuna")).foregroundStyle(.secondary)
                 } else {
                     ForEach(folders, id: \.path) {
                         Label(displayPath($0.path), systemImage: "folder").lineLimit(1).truncationMode(.middle)
                     }
                 }
                 HStack {
-                    Button(L("Autorizza una cartella…")) {
+                    Button(HL("Autorizza una cartella…")) {
                         FolderAccess.request(FolderAccess.realHome,
                                              explanation: L("Scegli una cartella in cui Rondelle può salvare i file convertiti."),
                                              acceptAny: true)
                         folders = FolderAccess.allowedFolders
                     }
                     .rondelleButton()
-                    Button(L("Revoca tutte"), role: .destructive) {
+                    Button(HL("Revoca tutte"), role: .destructive) {
                         FolderAccess.revokeAll()
                         folders = FolderAccess.allowedFolders
                     }
@@ -1200,13 +1397,13 @@ private struct PrivacyPane: View {
                     .disabled(folders.isEmpty)
                 }
             }
-            Section(L("Cronologia")) {
-                Picker(L("Lavori da ricordare"), selection: $historyLimit) {
+            Section(HL("Cronologia")) {
+                Picker(HL("Lavori da ricordare"), selection: $historyLimit) {
                     ForEach(Settings.historyLimits, id: \.self) { Text("\($0)").tag($0) }
                 }
                 .onChange(of: historyLimit) { _ in JobHistory.trim() }
-                LabeledContent(L("Lavori recenti memorizzati"), value: L("%@ di %@", JobHistory.count(in: history), historyLimit))
-                Button(L("Svuota cronologia")) { JobHistory.clear() }.rondelleButton()
+                LabeledContent(HL("Lavori recenti memorizzati"), value: L("%@ di %@", JobHistory.count(in: history), historyLimit))
+                Button(HL("Svuota cronologia")) { JobHistory.clear() }.rondelleButton()
             }
         }
         .formStyle(.grouped)
@@ -1221,6 +1418,7 @@ enum Website {
 // MARK: About
 
 private struct AboutPane: View {
+    @ObservedObject private var found = SettingsSearch.shared
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
     }
@@ -1229,9 +1427,9 @@ private struct AboutPane: View {
         VStack(spacing: 14) {
             AppIconImage()
                 .frame(width: 112, height: 112)
-            Text(L("Rondelle")).font(.largeTitle.bold())
-            Text(L("Versione %@", version)).foregroundStyle(.secondary)
-            Text(L("Convertitore di file con la ruota ⇧ + trascina.\nNessun dato raccolto in automatico; Internet solo per cercare aggiornamenti e inviare i messaggi che scrivi tu."))
+            Text(HL("Rondelle")).font(.largeTitle.bold())
+            Text(HL("Versione %@", version)).foregroundStyle(.secondary)
+            Text(HL("Convertitore di file con la ruota ⇧ + trascina.\nNessun dato raccolto in automatico; Internet solo per cercare aggiornamenti e inviare i messaggi che scrivi tu."))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             Text(LocalizedStringKey(L("Open source con licenza MIT. Contiene [LAME](https://lame.sourceforge.io) (LGPL) e [libwebp](https://chromium.googlesource.com/webm/libwebp) (BSD).")))
@@ -1242,13 +1440,13 @@ private struct AboutPane: View {
             Button {
                 NSWorkspace.shared.open(Website.url)
             } label: {
-                Label(L("Sito web di Rondelle"), systemImage: "safari")
+                Label(HL("Sito web di Rondelle"), systemImage: "safari")
             }
             .rondelleButton()
-            Text(L("Il link si apre nel browser: Rondelle non invia nulla a quel sito."))
+            Text(HL("Il link si apre nel browser: Rondelle non invia nulla a quel sito."))
                 .font(.caption)
                 .foregroundStyle(.tertiary)
-            Text(L("© 2026 jackb998")).font(.caption).foregroundStyle(.tertiary)
+            Text(HL("© 2026 jackb998")).font(.caption).foregroundStyle(.tertiary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding()
@@ -1263,25 +1461,26 @@ enum SupportLink {
 }
 
 private struct SupportPane: View {
+    @ObservedObject private var found = SettingsSearch.shared
 
     var body: some View {
         Form {
             Section {
-                Text(L("Rondelle è gratuito, senza pubblicità e senza raccolta di dati. Se ti è utile, puoi offrire un caffè a chi lo sviluppa."))
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button {
-                    NSWorkspace.shared.open(SupportLink.coffee)
+                LabeledContent {
+                    Button {
+                        NSWorkspace.shared.open(SupportLink.coffee)
+                    } label: {
+                        Label(HL("Offrimi un caffè"), systemImage: "cup.and.saucer.fill")
+                    }
+                    .rondelleButton()
                 } label: {
-                    Label(L("Offrimi un caffè"), systemImage: "cup.and.saucer.fill")
+                    Text(HL("Rondelle è gratuito, senza pubblicità e senza raccolta di dati. Se ti è utile, puoi offrire un caffè a chi lo sviluppa."))
                 }
-                .rondelleButton()
             } header: {
-                Text(L("Sostieni Rondelle"))
+                Text(HL("Sostieni Rondelle"))
             } footer: {
-                Text(L("Il link si apre nel browser (buymeacoffee.com): Rondelle non invia nulla a quel sito."))
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(HL("Il link si apre nel browser (buymeacoffee.com): Rondelle non invia nulla a quel sito."))
+                    .settingsFootnote()
             }
         }
         .formStyle(.grouped)
@@ -1291,23 +1490,24 @@ private struct SupportPane: View {
 // MARK: Help
 
 private struct HelpPane: View {
+    @ObservedObject private var found = SettingsSearch.shared
     var body: some View {
         Form {
             Section {
-                LabeledContent(L("Come funziona Rondelle, con piccole animazioni.")) {
-                    Button(L("Rivedi il tutorial")) { TutorialWindow.shared.show() }.rondelleButton()
+                LabeledContent(HL("Come funziona Rondelle, con piccole animazioni.")) {
+                    Button(HL("Rivedi il tutorial")) { TutorialWindow.shared.show() }.rondelleButton()
                 }
             } header: {
-                Text(L("Tutorial"))
+                Text(HL("Tutorial"))
             }
             Section {
-                Text(L("Hai trovato un problema o hai un'idea per Rondelle? Scrivici da qui: parte solo ciò che scrivi, quando premi Invia."))
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button(L("Segnala un problema")) { FeedbackWindow.show() }
-                    .rondelleButton()
+                LabeledContent {
+                    Button(HL("Segnala un problema")) { FeedbackWindow.show() }.rondelleButton()
+                } label: {
+                    Text(HL("Hai trovato un problema o hai un'idea per Rondelle? Scrivici da qui: parte solo ciò che scrivi, quando premi Invia."))
+                }
             } header: {
-                Text(L("Aiuto e contatti"))
+                Text(HL("Aiuto e contatti"))
             }
         }
         .formStyle(.grouped)
@@ -1322,6 +1522,14 @@ func displayPath(_ path: String) -> String {
 // MARK: macOS 26+ styling
 
 extension View {
+    /// The note under a group of settings: smaller and quieter than the settings themselves, as in System Settings.
+    func settingsFootnote() -> some View {
+        font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     /// Liquid Glass button on macOS 26 and later, regular bordered button before.
     @ViewBuilder func rondelleButton() -> some View {
         if #available(macOS 26.0, *) { buttonStyle(.glass) } else { buttonStyle(.bordered) }

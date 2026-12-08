@@ -58,13 +58,20 @@ struct WheelPalette {
 /// Everything is proportional to the view's size, so the "wheel size" setting simply resizes the view.
 final class WheelView: NSView {
     var actions: [WheelAction] = [] {
-        didSet { highlighted = nil; highlightedChild = nil; openGroup = nil; lifts = [:]; needsDisplay = true }
+        didSet {
+            highlighted = nil; highlightedChild = nil; openGroup = nil; lifts = [:]; needsDisplay = true
+            ringGroup = nil; ringProgress = 0   // the ring belonged to the old actions
+        }
     }
     var mode = WheelMode.convert { didSet { needsDisplay = true } }
     var fileCount = 0
     var onDrop: ((WheelAction, [URL]) -> Void)?
     /// The dragged files' format, in a few words, under «1 file» while nothing is under the pointer.
     var filesHint: String? { didSet { needsDisplay = true } }
+    /// Their format's name, next to «1 file»: the line under it then plainly describes the format, not the wheel.
+    var filesFormat: String? { didSet { needsDisplay = true } }
+    /// Their total weight, after the format: «1 file · PDF · 2,4 MB».
+    var filesSize: String? { didSet { needsDisplay = true } }
     /// Scrolling over the wheel: the next wheel (true) or the previous one.
     var onScrollMode: ((Bool) -> Void)?
     private var scrolled: CGFloat = 0
@@ -104,6 +111,7 @@ final class WheelView: NSView {
         didSet {
             guard oldValue != highlighted else { return }
             needsDisplay = true
+            if animates { hubFade = 0 }
             if !animates { lifts = highlighted.map { [$0: 1] } ?? [:] }
             startMotion()
             // Only the real wheel on screen: not Settings' preview or the snapshots.
@@ -111,11 +119,27 @@ final class WheelView: NSView {
         }
     }
     /// The group whose variants are shown on the second ring, and the variant under the pointer.
-    private var openGroup: Int?
+    private var openGroup: Int? {
+        didSet {
+            guard oldValue != openGroup else { return }
+            if let openGroup {
+                if ringGroup != openGroup { ringProgress = 0 }
+                ringGroup = openGroup
+            }
+            startMotion()
+        }
+    }
+    /// The ring being drawn: the open group's, or the one of the group just left while it goes back in. It comes out of
+    /// the wheel and goes back into it (`ringProgress`, 0 to 1) instead of appearing and vanishing.
+    private var ringGroup: Int?
+    private var ringProgress: CGFloat = 0
+    /// The words in the hub fade in when they change (0 to 1), instead of being swapped at once.
+    private var hubFade: CGFloat = 1
     private var highlightedChild: Int? {
         didSet {
             guard oldValue != highlightedChild else { return }
             needsDisplay = true
+            if animates { hubFade = 0; startMotion() }
             if highlightedChild != nil, window is WheelPanel { HoverFeedback.play() }
         }
     }
@@ -138,15 +162,20 @@ final class WheelView: NSView {
     private var outer: CGFloat { edge * 165 / 179 }
     private var lift: CGFloat { edge - outer }
     private var inner: CGFloat { outer * (shape == .pizza ? 0.31 : 0.38) }
-    private var shape: WheelShape {
+    /// Every radius depends on the shape, so one frame asked Settings for it some eighty times: while a frame is
+    /// drawn, the answer of its first question is kept.
+    private var shape: WheelShape { frameShape ?? settingsShape }
+    private var frameShape: WheelShape?
+    private var settingsShape: WheelShape {
         #if DEBUG
         if let debugShape { return debugShape }
-        if let env = ProcessInfo.processInfo.environment["RONDELLE_SHAPE"], let shape = WheelShape(rawValue: env) { return shape }
+        if let shape = Self.environmentShape { return shape }
         #endif
         return Settings.wheelShape
     }
     #if DEBUG
     var debugShape: WheelShape?
+    private static let environmentShape = ProcessInfo.processInfo.environment["RONDELLE_SHAPE"].flatMap(WheelShape.init(rawValue:))
     #endif
     /// 1 at the original 165 pt radius; fonts and icons scale with it.
     private var unit: CGFloat { outer / 165 }
@@ -274,6 +303,8 @@ final class WheelView: NSView {
     var debugLift: CGFloat { highlighted.flatMap { lifts[$0] } ?? 0 }
     var debugHighlighted: Int? { highlighted }
     var debugChild: Int? { highlightedChild }
+    var debugRing: CGFloat { ringProgress }
+    var debugFirstGroup: Int? { actions.firstIndex { if case .group = $0.work { return true } else { return false } } }
     #endif
 
     /// The wheel closed: nothing goes on moving behind it, and the next opening starts from scratch.
@@ -282,6 +313,9 @@ final class WheelView: NSView {
         openingStart = nil
         switchStart = nil
         lifts = [:]
+        ringGroup = nil
+        ringProgress = 0
+        hubFade = 1
     }
 
     private func stopMotion() {
@@ -299,6 +333,7 @@ final class WheelView: NSView {
         let dt = min(max(now - lastTick, 0), 1.0 / 30)
         lastTick = now
         var moving = false
+        let reshaping = openingStart != nil || switchStart != nil   // the last frame of an opening counts too
         if let start = openingStart {
             if now - start > Self.openingDuration { openingStart = nil } else { moving = true }
         }
@@ -315,18 +350,31 @@ final class WheelView: NSView {
             if abs(target - value) < 0.004 { value = target } else { moving = true }
             if value > 0 { next[i] = value }
         }
+        var outlineMoved = next != lifts
         lifts = next
+        let ringTarget: CGFloat = openGroup != nil ? 1 : 0
+        if ringProgress != ringTarget {
+            ringProgress += (ringTarget - ringProgress) * CGFloat(1 - exp(-dt / 0.04))
+            if abs(ringTarget - ringProgress) < 0.01 { ringProgress = ringTarget } else { moving = true }
+            outlineMoved = true
+        }
+        if ringProgress == 0, openGroup == nil { ringGroup = nil }
+        if hubFade < 1 {
+            hubFade = min(1, hubFade + CGFloat(dt / Motion.quick))
+            moving = true
+        }
         let target = dotTarget
         if let dot = dotPosition, hypot(dot.x - target.x, dot.y - target.y) > 0.3 {
-            let k = CGFloat(1 - exp(-dt / 0.058))
+            let k = CGFloat(1 - exp(-dt / 0.025))
             dotPosition = NSPoint(x: dot.x + (target.x - dot.x) * k, y: dot.y + (target.y - dot.y) * k)
             moving = true
         } else {
             dotPosition = target
         }
         needsDisplay = true
-        // The shadow of a borderless panel follows its content only when asked.
-        window?.invalidateShadow()
+        // The shadow of a borderless panel follows its content only when asked: while pieces come out, turn or move,
+        // not while only the dot travels inside the wheel.
+        if outlineMoved || reshaping { window?.invalidateShadow() }
         if !moving || window?.isVisible != true {
             stopMotion()
             openingStart = nil
@@ -396,6 +444,7 @@ final class WheelView: NSView {
         return problems
     }
 
+    func previewClose() { highlightedChild = nil; openGroup = nil }
     /// Snapshots: as if the pointer were over group `group` and its variant `child`.
     func previewOpen(group: Int, child: Int?) {
         highlighted = group
@@ -415,7 +464,10 @@ final class WheelView: NSView {
     // MARK: Drawing
 
     override func draw(_ dirtyRect: NSRect) {
+        frameShape = settingsShape
+        defer { frameShape = nil }
         let palette = WheelPalette.current
+        let animates = self.animates   // once for the frame, not once for each piece
         if !glassBackground {
             // Nearly invisible, but it keeps the gaps between the pieces inside the window: a drop there isn't lost.
             NSColor(white: 0.5, alpha: 0.02).setFill()
@@ -458,13 +510,18 @@ final class WheelView: NSView {
             NSGraphicsContext.restoreGraphicsState()
         }
 
-        if let g = openGroup, let members = members(of: g), !blank { drawRing(members, group: g, palette: palette) }
+        // With motion, the ring of the group just left is still drawn while it goes back in.
+        if let g = animates ? ringGroup : openGroup, let members = members(of: g), !blank {
+            drawRing(members, group: g, palette: palette, amount: animates ? ringProgress : 1)
+        }
 
         (glassBackground ? palette.hubFill.withAlphaComponent(0.35) : palette.hubFill).setFill()
         NSBezierPath(ovalIn: NSRect(x: center.x - inner + 2, y: center.y - inner + 2,
                                     width: (inner - 2) * 2, height: (inner - 2) * 2)).fill()
         guard !blank else { return }
 
+        NSGraphicsContext.saveGraphicsState()
+        if animates, hubFade < 1 { NSGraphicsContext.current?.cgContext.setAlpha(0.2 + 0.8 * hubFade) }
         if let g = openGroup, let c = highlightedChild, let members = members(of: g) {
             drawHub(title: members[c].title, hint: FileHints.line(for: members[c]), palette: palette)
         } else if let i = highlighted, actions.indices.contains(i) {
@@ -477,17 +534,25 @@ final class WheelView: NSView {
             }
         } else {
             let hubTitle = mode == .convert ? L("Converti") : mode == .tools ? L("Strumenti") : L("Condividi")
-            let hubSub = fileCount == 1 ? L("1 file") : L("%@ file", fileCount)
+            let count = fileCount == 1 ? L("1 file") : L("%@ file", fileCount)
             let small = shape == .pizza
+            // «1 file · PDF · 2,4 MB»; on a small hub a line too wide for the disc drops the format (the line under
+            // it names it anyway), then the weight.
+            let subFont = NSFont.systemFont(ofSize: 10 * unit)
+            let room = 2 * (inner * inner - pow(16 * unit, 2)).squareRoot() - 8 * unit
+            let hubSub = [[count, filesFormat, filesSize], [count, filesSize], [count]]
+                .map { $0.compactMap { $0 }.joined(separator: " · ") }
+                .first { NSAttributedString(string: $0, attributes: [.font: subFont]).size().width <= room } ?? count
             drawCentered(hubTitle, font: .systemFont(ofSize: (small ? 11.5 : 13) * unit, weight: .semibold), color: palette.text,
                          at: NSPoint(x: center.x, y: center.y + 4 * unit))
-            drawCentered(hubSub, font: .systemFont(ofSize: 10 * unit), color: palette.secondaryText,
+            drawCentered(hubSub, font: subFont, color: palette.secondaryText,
                          at: NSPoint(x: center.x, y: center.y - 11 * unit))
             if let filesHint, !small {
                 drawWrapped(filesHint, font: .systemFont(ofSize: 8.5 * unit), color: palette.secondaryText,
                             width: (inner - 16) * 2, y: center.y - 28 * unit, weight: .regular)
             }
         }
+        NSGraphicsContext.restoreGraphicsState()
 
         if dotAlpha > 0 {
             let dot = animates ? (dotPosition ?? dotTarget) : dotTarget
@@ -498,7 +563,20 @@ final class WheelView: NSView {
     }
 
     /// The group's variants on an arc outside the wheel, on a disc of their own so they read on any background.
-    private func drawRing(_ members: [WheelAction], group g: Int, palette: WheelPalette) {
+    private func drawRing(_ members: [WheelAction], group g: Int, palette: WheelPalette, amount: CGFloat = 1) {
+        guard amount > 0 else { return }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        if amount < 1 {
+            // Out of the wheel: it grows from the edge of the disc while it fades in.
+            NSGraphicsContext.current?.cgContext.setAlpha(amount)
+            let scale = 0.93 + 0.07 * amount
+            let grow = NSAffineTransform()
+            grow.translateX(by: center.x, yBy: center.y)
+            grow.scale(by: scale)
+            grow.translateX(by: -center.x, yBy: -center.y)
+            grow.concat()
+        }
         let half = CGFloat(members.count) * childAngle / 2 + 0.04
         let mid = CGFloat(g) * segment
         let band = NSBezierPath()
@@ -526,14 +604,19 @@ final class WheelView: NSView {
             let color = highlightedChild == c ? palette.onAccent : palette.text
             let radius = (ringInner + ringOuter) / 2
             let p = NSPoint(x: center.x + sin(m) * radius, y: center.y + cos(m) * radius)
+            // A piece of the ring is tilted, and the name is not: at the sides the name has less room than the arc is long.
+            // So a name of several words that fills the arc goes on two lines, instead of shrinking a little and sticking out.
+            let width = childAngle * radius - 6 * unit
             if let symbol = member.symbol, Settings.showIcons,
                let image = symbolImage(symbol, size: 14 * unit, color: color, title: member.title) {
-                image.draw(in: NSRect(x: p.x - image.size.width / 2, y: p.y + 1 * unit, width: image.size.width, height: image.size.height))
-                drawFitted(member.title, font: .systemFont(ofSize: 9 * unit, weight: .semibold), color: color,
-                           at: NSPoint(x: p.x, y: p.y - 8 * unit), width: childAngle * radius - 6 * unit)
+                let font = NSFont.systemFont(ofSize: 9 * unit, weight: .semibold)
+                let lift = Self.fit(member.title, font: font, width: width, wrapFirst: true).lines.count > 1 ? 4 * unit : 0
+                image.draw(in: NSRect(x: p.x - image.size.width / 2, y: p.y + 1 * unit + lift, width: image.size.width, height: image.size.height))
+                drawFitted(member.title, font: font, color: color, at: NSPoint(x: p.x, y: p.y - 8 * unit + lift), width: width, wrapFirst: true)
             } else {
-                drawFitted(member.title, font: .systemFont(ofSize: 10 * unit, weight: .semibold), color: color,
-                           at: p, width: childAngle * radius - 6 * unit)
+                let font = NSFont.systemFont(ofSize: 10 * unit, weight: .semibold)
+                let lift = Self.fit(member.title, font: font, width: width, wrapFirst: true).lines.count > 1 ? 5 * unit : 0
+                drawFitted(member.title, font: font, color: color, at: NSPoint(x: p.x, y: p.y + lift), width: width, wrapFirst: true)
             }
         }
     }
@@ -761,9 +844,34 @@ final class WheelView: NSView {
 
     /// Shrinks the text (down to 75%) to fit its segment, then goes on two lines, and only then shortens it with "…".
     /// With `hover` (name under the pointer), a name that would still be cut may shrink further, down to 50%.
-    private static func fit(_ text: String, font: NSFont, width: CGFloat, hover: Bool = false) -> FittedText {
+    /// With `wrapFirst` (second ring), a name of several words wider than 85% of the width goes on two lines at full size.
+    private static func fit(_ text: String, font: NSFont, width: CGFloat, hover: Bool = false, wrapFirst: Bool = false) -> FittedText {
+        if wrapFirst, Self.width(of: text, font: font) > width * 0.85 {
+            let splits = lineSplits(text)
+            if let best = splits.min(by: { max(Self.width(of: $0.0, font: font), Self.width(of: $0.1, font: font)) < max(Self.width(of: $1.0, font: font), Self.width(of: $1.1, font: font)) }),
+               max(Self.width(of: best.0, font: font), Self.width(of: best.1, font: font)) <= width {
+                return FittedText(lines: [best.0, best.1], font: font, cut: false)
+            }
+        }
         let normal = fit(text, font: font, width: width, floor: 0.75)
         return hover && normal.cut ? fit(text, font: font, width: width, floor: 0.5) : normal
+    }
+
+    /// The ways a name can go on two lines: at a space, but never before a lone «+» («Comprimi +» stays whole),
+    /// and right after a «/» («Mono/» over «Stereo +»).
+    private static func lineSplits(_ text: String) -> [(String, String)] {
+        var splits: [(String, String)] = []
+        var i = text.startIndex
+        while i < text.endIndex {
+            let next = text.index(after: i)
+            if next < text.endIndex, (text[i] == " " && text[next] != "+") || text[i] == "/" {
+                let first = text[..<next].trimmingCharacters(in: .whitespaces)
+                let second = text[next...].trimmingCharacters(in: .whitespaces)
+                if !first.isEmpty, !second.isEmpty { splits.append((first, second)) }
+            }
+            i = next
+        }
+        return splits
     }
 
     private static func fit(_ text: String, font: NSFont, width: CGFloat, floor: CGFloat) -> FittedText {
@@ -782,8 +890,7 @@ final class WheelView: NSView {
             }
         }
         if measure(text) <= width { return FittedText(lines: [text], font: font, cut: false) }
-        let words = text.split(separator: " ").map(String.init)
-        let splits = (1..<max(words.count, 1)).map { (words[..<$0].joined(separator: " "), words[$0...].joined(separator: " ")) }
+        let splits = lineSplits(text)
         if let best = splits.min(by: { max(measure($0.0), measure($0.1)) < max(measure($1.0), measure($1.1)) }),
            max(measure(best.0), measure(best.1)) <= width {
             return FittedText(lines: [best.0, best.1], font: font, cut: false)
@@ -795,8 +902,9 @@ final class WheelView: NSView {
         return FittedText(lines: [shown], font: font, cut: true)
     }
 
-    private func drawFitted(_ text: String, font: NSFont, color: NSColor, at point: NSPoint, width: CGFloat? = nil, hover: Bool = false) {
-        let fitted = Self.fit(text, font: font, width: width ?? labelWidth(), hover: hover)
+    private func drawFitted(_ text: String, font: NSFont, color: NSColor, at point: NSPoint, width: CGFloat? = nil, hover: Bool = false,
+                            wrapFirst: Bool = false) {
+        let fitted = Self.fit(text, font: font, width: width ?? labelWidth(), hover: hover, wrapFirst: wrapFirst)
         for (n, line) in fitted.lines.enumerated() {
             drawCentered(line, font: fitted.font, color: color,
                          at: NSPoint(x: point.x, y: point.y - CGFloat(n) * fitted.font.pointSize * 1.15))
@@ -996,13 +1104,17 @@ final class WheelController {
     /// macOS activates the app under a drag after a few seconds; with Stage Manager that brought back Rondelle's
     /// stage, Settings included. While a drag's wheel is open, the app in front stays in front.
     private func giveBackFocus() {
-        if !panel.isVisible, !parked.isEmpty {
+        if closing {
+            cameBackWhileClosing = true
+            return
+        }
+        if !isVisible, !parked.isEmpty {
             // Rondelle opened again (Dock, ⌘Tab, menu): its windows come back as they were.
             parked.forEach { $0.orderFront(nil) }
             parked = []
             return
         }
-        guard panel.isVisible, view.clickURLs == nil, let owner = dragOwner, !owner.isTerminated else { return }
+        guard isVisible, view.clickURLs == nil, let owner = dragOwner, !owner.isTerminated else { return }
         owner.activate(options: [])
         for window in minimised where !window.isMiniaturized { window.miniaturize(nil) }
         #if DEBUG
@@ -1010,7 +1122,62 @@ final class WheelController {
         #endif
     }
 
-    var isVisible: Bool { panel.isVisible }
+    /// On screen and not on its way out.
+    var isVisible: Bool { panel.isVisible && !closing }
+    /// Fading out after hide(): still on screen for a moment, but already closed for everything else.
+    private var closing = false
+    private var closeToken = 0
+    private var cameBackWhileClosing = false
+
+    /// Just after launch: the first wheel of a session paid for fonts, symbols, the catalogue and the panel's first
+    /// frame (about 90 ms, a visible hitch under the pointer). Everything is made once here, with nothing to see:
+    /// the panel is shown fully transparent for one frame and taken away.
+    func warmUp(then done: (() -> Void)? = nil) {
+        var steps: [() -> Void] = []
+        for mode in [WheelMode.convert, .tools, .share] {
+            for kind in (mode == .share ? [FileKind.image] : [.image, .pdf, .document, .video]) {   // sharing: one wheel for every kind
+                steps.append { [view] in
+                    view.actions = ActionCatalog.allActions(for: kind, mode: mode)
+                    view.mode = mode
+                    // At the size the real wheel will have: fonts and symbols are kept by size.
+                    let disc = Self.size(for: view.actions.count)
+                    let hasGroups = view.actions.contains { if case .group = $0.work { return true } else { return false } }
+                    let ring = Settings.wheelStyle.showsRing && hasGroups ? (disc * 0.17).rounded() : 0
+                    view.ringSpace = ring
+                    view.frame = NSRect(x: 0, y: 0, width: disc + 2 * ring, height: disc + 2 * ring)
+                    if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) { view.cacheDisplay(in: view.bounds, to: rep) }
+                    view.actions = []
+                }
+            }
+        }
+        steps.append { [self] in
+            panel.alphaValue = 0
+            panel.ignoresMouseEvents = true
+            updateGlass(side: 360)
+            panel.orderFrontRegardless()
+            panel.display()
+            panel.orderOut(nil)
+            panel.ignoresMouseEvents = false
+            // The line under the wheel too: its first appearance was part of the first opening.
+            cardPanel.alphaValue = 0
+            cardLabel.stringValue = "Rondelle.jpg · 1 MB · 1000 × 1000"
+            _ = cardLabel.intrinsicContentSize
+            cardPanel.orderFrontRegardless()
+            cardPanel.display()
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.01; cardPanel.animator().alphaValue = 0 }
+            cardPanel.orderOut(nil)
+            cardPanel.alphaValue = 1
+            cardLabel.stringValue = ""
+        }
+        // One step for each turn of the run loop: the app never stops for more than a few milliseconds, and a
+        // wheel asked for in the meantime simply ends the preparation.
+        func run(_ index: Int) {
+            guard index < steps.count, !panel.isVisible else { done?(); return }
+            steps[index]()
+            DispatchQueue.main.async { run(index + 1) }
+        }
+        run(0)
+    }
     #if DEBUG
     /// The wheel and the line under it, as Stage Manager sees them (--test-wheel-behind).
     var debugBehaviors: [NSWindow.CollectionBehavior] { [panel.collectionBehavior, cardPanel.collectionBehavior] }
@@ -1018,8 +1185,11 @@ final class WheelController {
 
     /// - Parameter clickMode: true when opened from the Finder menu: used with clicks instead of a drop.
     func show(urls: [URL], mode: WheelMode, clickMode: Bool = false) {
+        if closing { finishHide() }   // opened again while fading out: start clean
         view.fileCount = urls.count
         view.filesHint = FileHints.line(forFiles: urls)
+        view.filesFormat = FileHints.format(ofFiles: urls)
+        view.filesSize = FileHints.size(ofFiles: urls)
         currentMode = mode
         view.onScrollMode = { [weak self] forward in self?.scrollMode(forward: forward) }
         view.onSetMode = { [weak self] next in self?.setMode(next) }
@@ -1036,7 +1206,7 @@ final class WheelController {
         place()
         showCard(for: urls)
 
-        panel.alphaValue = Settings.animate ? 0 : 1
+        panel.alphaValue = Motion.enabled ? 0 : 1
         if clickMode {
             NSApp.activate(ignoringOtherApps: true)
             panel.makeKeyAndOrderFront(nil)
@@ -1044,9 +1214,10 @@ final class WheelController {
         } else {
             panel.orderFrontRegardless()
         }
-        if Settings.animate {
+        if Motion.enabled {
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.12
+                ctx.duration = Motion.quick
+                ctx.timingFunction = Motion.enter
                 panel.animator().alphaValue = 1
             }
         }
@@ -1062,7 +1233,7 @@ final class WheelController {
 
     /// `forward`: the side the pieces turn in from; by default, the order Converti, Strumenti, Condividi.
     func setMode(_ mode: WheelMode, forward: Bool? = nil) {
-        guard panel.isVisible, mode != currentMode else { return }
+        guard isVisible, mode != currentMode else { return }
         let all: [WheelMode] = [.convert, .tools, .share]
         let forward = forward ?? ((all.firstIndex(of: mode) ?? 0) > (all.firstIndex(of: currentMode) ?? 0))
         currentMode = mode
@@ -1073,7 +1244,7 @@ final class WheelController {
     }
 
     /// Under the wheel, or over it at the bottom of the screen.
-    private func placeCard() {
+    private func placeCard(animated: Bool = false) {
         guard panel.isVisible || cardLabel.stringValue.isEmpty == false else { return }
         let width = min(max(cardLabel.intrinsicContentSize.width + 24, 120), 420)
         let height: CGFloat = 24
@@ -1082,7 +1253,17 @@ final class WheelController {
         if let screen = (NSScreen.screens.first { $0.frame.intersects(frame) } ?? NSScreen.main)?.visibleFrame, y < screen.minY {
             y = frame.maxY - (frame.height - WheelController.size(for: view.actions.count)) / 2 + 2
         }
-        cardPanel.setFrame(NSRect(x: frame.midX - width / 2, y: y, width: width, height: height), display: true)
+        let target = NSRect(x: frame.midX - width / 2, y: y, width: width, height: height)
+        if animated, Motion.enabled, cardPanel.isVisible, cardPanel.frame.minY == y {
+            // The text got longer (size, pixels, pages): the line widens from its middle; the label follows by itself.
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = Motion.standard
+                context.timingFunction = Motion.move
+                cardPanel.animator().setFrame(target, display: true)
+            }
+            return
+        }
+        cardPanel.setFrame(target, display: true)
         cardLabel.frame = NSRect(x: 12, y: 4, width: width - 24, height: 16)
     }
 
@@ -1090,12 +1271,14 @@ final class WheelController {
         cardTask?.cancel()
         cardLabel.stringValue = urls.count == 1 ? urls[0].lastPathComponent : L("%@ file", urls.count)
         placeCard()
+        cardPanel.alphaValue = Motion.enabled ? 0 : 1   // it comes in with the wheel
         cardPanel.orderFrontRegardless()
+        Motion.fade(cardPanel, to: 1)
         cardTask = Task { @MainActor [weak self] in
             let text = await Task.detached(priority: .utility) { await FileHints.card(for: urls) }.value
             guard let self, !Task.isCancelled, let text else { return }
             self.cardLabel.stringValue = text
-            self.placeCard()
+            self.placeCard(animated: true)
         }
     }
 
@@ -1112,15 +1295,48 @@ final class WheelController {
         parked += hidden.filter { !parked.contains($0) }
     }
 
+    /// The wheel goes as it came: a short fade (none with «Animazione di apertura» off or «Riduci movimento» on).
+    /// From the first moment it takes no drop, click or key, and counts as closed.
     func hide() {
         dragOwner = nil
         minimised = []
         cardTask?.cancel()
-        cardPanel.orderOut(nil)
         view.clickURLs = nil
-        view.stopAll()
         panel.allowsKey = false
+        guard panel.isVisible, !closing, Motion.enabled else { return finishHide() }
+        closing = true
+        closeToken += 1
+        let token = closeToken
+        panel.ignoresMouseEvents = true
+        view.unregisterDraggedTypes()
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = Motion.quick
+            context.timingFunction = Motion.exit
+            panel.animator().alphaValue = 0
+            cardPanel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated { if let self, self.closing, self.closeToken == token { self.finishHide() } }
+        })
+        // With the screen asleep the animation may never end: the wheel must not stay there.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.quick + 0.2) { [weak self] in
+            if let self, self.closing, self.closeToken == token { self.finishHide() }
+        }
+    }
+
+    private func finishHide() {
+        closing = false
+        closeToken += 1
+        cardPanel.orderOut(nil)
+        cardPanel.alphaValue = 1
+        view.stopAll()
         panel.orderOut(nil)
+        panel.ignoresMouseEvents = false
+        view.registerForDraggedTypes([.fileURL])
+        // Rondelle came to the front while the wheel was fading: its parked windows are due back.
+        if cameBackWhileClosing {
+            cameBackWhileClosing = false
+            giveBackFocus()
+        }
     }
 
     /// Centres the panel on the pointer at the size the current actions need, moved inside the screen

@@ -19,18 +19,47 @@ final class DragMonitor {
     private var mode = WheelMode.convert
     private var heldFlags: NSEvent.ModifierFlags = []
 
+    private static func buttonDown() -> Bool {
+        #if DEBUG
+        if let debugPressed { return debugPressed }
+        #endif
+        return NSEvent.pressedMouseButtons & 1 != 0
+    }
+    #if DEBUG
+    static var debugPressed: Bool?
+    #endif
+
+    /// Looking 30 times a second is enough to notice the button going down; while it is down, 120 times: the wheel
+    /// then opens within 8 ms of the drag, and switching wheel with a key follows the key at once.
+    static let idleInterval = 1.0 / 30.0, pressedInterval = 1.0 / 120.0
+    #if DEBUG
+    private(set) var debugInterval = 0.0
+    func debugTick() { tick() }
+    #endif
+
     func start() {
         baseline = dragPasteboard.changeCount
-        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+        schedule(Self.idleInterval)
+    }
+
+    private func schedule(_ interval: TimeInterval) {
+        timer?.invalidate()
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+        // At rest the system may group the wake-ups with others; during a press it must be on time.
+        timer.tolerance = interval == Self.idleInterval ? interval / 4 : 0
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+        #if DEBUG
+        debugInterval = interval
+        #endif
     }
 
     private func tick() {
-        let pressed = NSEvent.pressedMouseButtons & 1 != 0
+        let pressed = Self.buttonDown()
         defer { wasPressed = pressed }
+        if pressed != wasPressed { schedule(pressed ? Self.pressedInterval : Self.idleInterval) }
 
         guard pressed else {
             if wasPressed {

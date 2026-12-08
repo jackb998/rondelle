@@ -37,6 +37,8 @@ enum FileHints {
         "MP4": "Video, si apre ovunque",
         "MOV": "Video Apple e montaggio",
         "M4V": "Video per Apple TV",
+        "3GP": "Video per vecchi telefoni",
+        "PRORES": "Montaggio video, file molto grandi",
         "M4A": "Audio Apple, leggero",
         "WAV": "Audio senza perdite, pesante",
         "AIFF": "Audio Apple senza perdite",
@@ -62,6 +64,21 @@ enum FileHints {
         let upper = action.key.uppercased()
         if let format = formats[aliases[upper] ?? upper] { return L(format) }
         return OptionsView.hint(for: action)
+    }
+
+    /// The name of the dragged files' format («JPG»), when they are all of one format.
+    static func format(ofFiles urls: [URL]) -> String? {
+        let extensions = Set(urls.map { $0.pathExtension.lowercased() })
+        guard extensions.count == 1, let ext = extensions.first, !ext.isEmpty else { return nil }
+        return name(ofExtension: ext)
+    }
+
+    /// The dragged files' total weight, «2,4 MB», next to «1 file» in the hub. Nil when there is nothing to weigh
+    /// (folders only, unreadable files). Reads the size attribute only: cheap enough on the main thread.
+    static func size(ofFiles urls: [URL]) -> String? {
+        let bytes = urls.map { (try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }.reduce(0, +)
+        guard bytes > 0 else { return nil }
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 
     /// What the dragged files are, when they are all of one format.

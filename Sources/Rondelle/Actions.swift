@@ -185,7 +185,7 @@ enum ActionCatalog {
     static func actions(for urls: [URL], mode: WheelMode) -> [WheelAction] {
         var all = allActions(for: urls, mode: mode)
         if mode == .convert { all = withoutSourceFormat(all, urls) }
-        all = WheelGroups.apply(all, mode: mode)
+        all = commonFirst(WheelGroups.apply(all, mode: mode), mode: mode)
         // Settings → Ruota: hidden actions and custom order (PDFs mixed with images aren't configurable).
         if Set(urls.map(FileKind.init)) != [.pdf, .image] {
             all = WheelConfig.apply(all, kind: kind(of: urls), mode: mode)
@@ -209,11 +209,24 @@ enum ActionCatalog {
         case .folder, .other: samples = ["a.bin"]
         }
         var actions = allActions(for: samples.map { URL(fileURLWithPath: "/tmp/\($0)") }, mode: mode)
-        if kind == .presentation {   // a Keynote file has its own targets (PPTX): the list holds both kinds'
-            let keynote = allActions(for: [URL(fileURLWithPath: "/tmp/a.key")], mode: mode)
-            actions += keynote.filter { extra in !actions.contains { $0.key == extra.key } }
+        // A Keynote file has its own targets (PPTX), a GIF its MP4: the list holds both kinds'.
+        let extra = kind == .presentation ? "a.key" : kind == .image ? "a.gif" : nil
+        if let extra {
+            let more = allActions(for: [URL(fileURLWithPath: "/tmp/\(extra)")], mode: mode)
+            actions += more.filter { extra in !actions.contains { $0.key == extra.key } }
         }
-        return WheelGroups.apply(actions, mode: mode)
+        return commonFirst(WheelGroups.apply(actions, mode: mode), mode: mode)
+    }
+
+    /// The tools every kind of file has, in this order from 12 o'clock clockwise: «Metadati», then ZIP (the group, or
+    /// «ZIP» and «ZIP protetto» with «Ruota completa»; an archive has «ZIP protetto» alone). They keep their place on
+    /// every wheel; the tools of the kind of file follow, in their own order. An order chosen in Settings → Ruota still wins.
+    static let commonTools: [Set<String>] = [["group.metadati", "Metadati", "Leggi"], ["group.zip", "ZIP", "ZIP protetto"]]
+
+    static func commonFirst(_ actions: [WheelAction], mode: WheelMode) -> [WheelAction] {
+        guard mode == .tools else { return actions }
+        let common = commonTools.flatMap { ids in actions.filter { ids.contains($0.id) } }
+        return common + actions.filter { action in !commonTools.contains { $0.contains(action.id) } }
     }
 
     /// Shortcuts: every action for these files, ignoring Settings → Ruota (formats first, then tools).
@@ -233,11 +246,25 @@ enum ActionCatalog {
         IWorkOps.App.pages.installed == nil ? [] : [.each("Pages") { try await DocumentOps.convert($0, to: .pages) }]
     }
 
+    /// A Pages file made from a PDF's text (same reader as DOCX/RTF, same installed-Pages requirement).
+    private static var pdfToPages: [WheelAction] {
+        IWorkOps.App.pages.installed == nil ? [] : [WheelAction(title: "Pages", symbol: nil, work: .group([
+            WheelAction.each("Con formattazione", "doc.richtext") { try await DocumentOps.fromPDF($0, to: .pages) }.withID("Pages"),
+            WheelAction.each("Senza formattazione", "doc.plaintext") { try await DocumentOps.fromPDF($0, to: .pages, plain: true) }
+                .withID("Pages senza formattazione"),
+        ]), id: "group.pages")]
+    }
+
     /// A Keynote file made by Rondelle from a PowerPoint one (it needs the installed Keynote for its empty template, see
     /// KeynoteWriter). Not offered for a Keynote file itself.
     private static func keynoteFile(_ urls: [URL]) -> [WheelAction] {
         guard IWorkOps.App.keynote.installed != nil, urls.allSatisfy({ $0.pathExtension.lowercased() == "pptx" }) else { return [] }
         return [.each("Keynote") { try PptxOps.toKeynote($0) }]
+    }
+
+    /// An animated GIF as an MP4, offered when every file is a GIF.
+    private static func gifToVideo(_ urls: [URL]) -> [WheelAction] {
+        urls.allSatisfy({ $0.pathExtension.lowercased() == "gif" }) ? [.each("MP4") { try await GifVideo.toMP4($0) }] : []
     }
 
     /// A PowerPoint file made from a Keynote one (a picture per slide, with the slide's text as alternative text).
@@ -294,7 +321,7 @@ enum ActionCatalog {
 
         switch (kind(of: urls), mode) {
         case (.image, .convert):
-            return ImageOps.targets.map { target in
+            let formats = ImageOps.targets.map { target in
                 // The id stays «JPEG»: custom wheels, Shortcuts and scripts refer to it by that name.
                 WheelAction.each(target.name) {
                     let options = FormatSettings.image(target.name)   // Settings → Conversioni → <format>
@@ -306,11 +333,15 @@ enum ActionCatalog {
                 .all("PPTX") { try PptxOps.fromImages($0) },
                 .each("ICNS") { try IconMaker.icns($0) },
                 .each("ICO") { try IconMaker.ico($0) },
-            ]
+            ] + gifToVideo(urls)
+            // BMP goes last, with the other formats few people ask for (ICNS, ICO): the common ones stay together
+            // at the top of the wheel. An order chosen in Settings → Ruota still wins.
+            return formats.filter { $0.key != "BMP" } + formats.filter { $0.key == "BMP" }
 
         case (.image, .tools):
             var tools: [WheelAction] = [
                 .each("Comprimi", "arrow.down.circle") { try ImageOps.compress($0) },
+                .each("Comprimi +", "arrow.down.to.line.circle") { try ImageOps.compress($0, strong: true) },
                 .targetSize { try ImageTools.fit($0, maxBytes: $1) },
                 .each("50%", "arrow.down.right.and.arrow.up.left") { try ImageOps.process($0, scale: 0.5, quality: Settings.imageQuality, suffix: "50%") },
             ]
@@ -366,7 +397,7 @@ enum ActionCatalog {
                     .each("Senza formattazione", "doc.plaintext") { try await DocumentOps.fromPDF($0, to: .docx, plain: true) },
                 ]), id: "group.docx"),
                 .each("RTF") { try await DocumentOps.fromPDF($0, to: .rtf) },
-            ]
+            ] + pdfToPages
 
         case (.pdf, .tools):
             return [
@@ -377,6 +408,14 @@ enum ActionCatalog {
                                    urls.count == 1 ? "square.grid.3x3.square" : "doc.on.doc") { MergeWindow.open($0) }
                     .withID("merge"),
                 .each("Dividi", "scissors") { try PDFOps.split($0) },
+                .asking("Estrai pagine", "list.number",
+                        question: L("Pagine da tenere, per esempio 1-3, 7:") + "\n" + L("Per toglierle scrivi «tranne» davanti: tranne 2, 5.")) {
+                    try PDFOps.extractPages($0, $1)
+                },
+                .asking("Dividi in parti", "square.split.2x1",
+                        question: L("In quante parti? Scrivi 2, oppure ogni 4 per 4 pagine a parte,") + "\n" + L("oppure 1-3; 4-10 per una parte ogni intervallo.")) {
+                    try PDFOps.splitParts($0, $1)
+                },
                 .each("OCR", "text.viewfinder") { try TextRecognition.searchablePDF($0) },
                 .metadata { try PDFOps.stripMetadata($0) },
                 .asking("Password", "lock", question: L("Password per aprire il PDF (almeno %@ caratteri):", PDFTools.minPasswordLength) + "\n"
@@ -406,6 +445,8 @@ enum ActionCatalog {
                 .each("MP4") { try await MediaOps.convertVideo($0, to: .mp4, ext: "mp4") },
                 .each("MOV") { try await MediaOps.convertVideo($0, to: .mov, ext: "mov") },
                 .each("M4V") { try await MediaOps.convertVideo($0, to: .m4v, ext: "m4v") },
+                .each("3GP") { try await MediaOps.to3GP($0) },
+                .each("ProRes") { try await MediaOps.toProRes($0) },
                 .each("GIF") { try await MediaOps.gif($0) },
                 .each("M4A") { try await MediaOps.extractAudio($0) },
             ]
@@ -417,11 +458,14 @@ enum ActionCatalog {
                 .each("720p", "film") { try await MediaOps.compressVideo($0, preset: AVAssetExportPreset1280x720, suffix: "720p") },
                 .targetSize { try await VideoFit.fit($0, maxBytes: $1) },
                 .each("HEVC", "arrow.down.circle") { try await MediaOps.compressVideo($0, preset: AVAssetExportPresetHEVCHighestQuality, suffix: "HEVC") },
+                // «Comprimi +»: a quarter of the pixels of 1080p, where the loss shows.
+                .each("Comprimi +", "arrow.down.to.line.circle") { try await MediaOps.compressVideo($0, preset: AVAssetExportPreset960x540, suffix: "molto compresso") },
                 .each("2×", "hare") { try await MediaOps.changeSpeed($0, factor: 2, suffix: "2x") },
                 .each("0,5×", "tortoise") { try await MediaOps.changeSpeed($0, factor: 0.5, suffix: "0,5x") },
                 .all("Unisci", "rectangle.stack") { try await MediaOps.join($0) },
                 .each("Fotogramma", "camera") { try await MediaOps.snapshot($0) },
                 .each("Muto", "speaker.slash") { try await MediaOps.removeAudio($0) },
+                .window("Bleep", "speaker.badge.exclamationmark") { BleepWindow.open($0) },
                 .metadata { try await MediaOps.stripMetadata($0) },
                 .each("Solo audio", "music.note") { try await MediaOps.extractAudio($0) },
             ] + subtitles + [
@@ -444,7 +488,12 @@ enum ActionCatalog {
                 .each("Normalizza", "waveform.badge.plus") { try MediaOps.normalize($0) },
                 .metadata { try await MediaOps.stripAudioMetadata($0) },
                 .each("Mono", "speaker.wave.1") { try MediaOps.mono($0) },
+                // The id stays «Canali», for Shortcuts, scripts and Settings → Ruota.
+                WheelAction.window("Mono/Stereo +", "slider.horizontal.3") { AudioChannelsWindow.open($0) }.withID("Canali"),
+                .window("Bleep", "speaker.badge.exclamationmark") { BleepWindow.open($0) },
+                .window("Visualizzatore", "waveform.path") { AudioVisualizerWindow.open($0) },
                 .each("Comprimi", "arrow.down.circle") { try await MediaOps.toM4A($0, suffix: "compresso") },
+                .each("Comprimi +", "arrow.down.to.line.circle") { try await MediaOps.compressAudio($0) },
             ] + subtitles + [
                 zip,
                 protectedZip,
@@ -478,10 +527,8 @@ enum ActionCatalog {
                 .each("TXT") { try PptxOps.toText($0) },
             ] + keynoteFile(urls) + pptxFromKeynote(urls)
 
-        case (.presentation, .tools) where urls.allSatisfy({ $0.pathExtension.lowercased() == "key" }):
-            return [zip, protectedZip]   // Keynote files: Rondelle reads the slides, not the file's other properties
-
         case (.presentation, .tools):
+            // A Keynote file gets the «Metadati» window alone (the file's own values, where it came from, Spotlight).
             return [.metadata(for: urls), zip, protectedZip]
 
         case (.subtitle, .convert):
@@ -491,12 +538,8 @@ enum ActionCatalog {
                 .each("TXT") { try SubtitleOps.convert($0, to: "txt") },
             ]
 
-        case (.document, .tools) where urls.allSatisfy({ $0.pathExtension.lowercased() == "pages" }):
-            // Pages files are read by Rondelle (the body's text); what reads other properties of Word files stays out.
-            return translations + [zip, protectedZip]
-
-        case (.document, .tools) where urls.allSatisfy({ $0.pathExtension.lowercased() != "pages" }),
-             (.subtitle, .tools):
+        case (.document, .tools), (.subtitle, .tools):
+            // A Pages file gets the «Metadati» window alone, as a Keynote file does: nothing reads or removes its inner properties.
             return translations + [.metadata(for: urls), zip, protectedZip]
 
         case (.archive, _):

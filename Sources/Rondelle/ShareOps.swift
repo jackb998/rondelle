@@ -56,6 +56,8 @@ enum ShareOps {
                 actions.append(share(added.title, "app") { performExtension(added.title, appURL: appURL, $0) })
             }
         }
+        // The originals, pinned on the screen: they are dragged from there later, so no copies that could go away.
+        actions.append(WheelAction(title: "Float", symbol: "pin", work: .share { FloatShelves.open($0) }))
         actions.append(share("Copia", "doc.on.clipboard") { urls in
             copyToClipboard(urls)
             Notice.show(title: urls.count == 1 ? L("File copiato") : L("%@ file copiati", urls.count),

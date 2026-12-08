@@ -24,6 +24,8 @@
 #     U Keynote, Numbers and Pages built to expand or cut, every cap and one past it, «Annulla», files cut in half,
 #       hostile metadata, names with control characters for «Terminale»
 #     V pictures of a PPTX read once (Keynote), the cap of the Numbers writer, the package after «Rimuovi metadati»
+#     W other video containers (TS, MTS, M2TS, AVI, 3GP) and GIF → MP4: caps and one past them, headers that lie,
+#       files cut in half, «Annulla»
 # The 26 functional tests are in Tests/functional/run.sh.
 zmodload zsh/datetime
 setopt extendedglob
@@ -72,7 +74,7 @@ if [[ $(defaults read Rondelle removeLocation 2>/dev/null) == 0 ]]; then
   print "Il dominio «Rondelle» ha removeLocation = 0: le prove vanno fatte con il valore di serie."; exit 2
 fi
 print "Strumenti di prova…"
-for t in chk gencan gengps genvid genaux auxchk pixchk pdfcmp; do
+for t in chk gencan gengps genvid genvideos genaux auxchk pixchk pdfcmp pdftxt genlayout genfont genlang findpos; do
   [[ -x $W/bin/$t ]] || swiftc -O $LIB/$t.swift -o $W/bin/$t 2>&1 | grep 'error:'
 done
 B=$W/bin
@@ -518,6 +520,21 @@ if wants K; then
   act $W/tra en.pdf -- --run --tools "In francese" en.pdf
   check K "PDF: esce un PDF" $(( RC == 0 && ${#${(M)OUTS[1]:#*.pdf}} )) "${OUTS[1]:t}"
   check K "PDF: il testo originale non resta nel file" $(( ! $(strings -a "$OUTS[1]" | grep -c 'The garden') )) ""
+  # K3 — layout kept (the default since 1.1.2): same pages, text in place; a gradient page, a scan and a dark slide go
+  # through a picture; a figure alone stays as the page drew it.
+  $B/genlayout impaginato.pdf
+  act $W/tra impaginato.pdf -- --run --tools "In italiano" impaginato.pdf
+  txt=$([[ -n $OUTS[1] ]] && $B/pdftxt "$OUTS[1]")
+  check K "PDF impaginato: stesse 5 pagine, stessa misura" $(( RC == 0 && $(print -r -- "$txt" | grep -c '^== page [12345] 595x842$') == 5 )) "${${(f)txt}[1]}"
+  check K "PDF impaginato: titolo e due colonne tradotti" $(( $(print -r -- "$txt" | grep -ci -e giardino -e montagna -e settimana) >= 3 )) ""
+  check K "PDF impaginato: niente testo francese nel risultato" $(( ! $(print -r -- "$txt" | grep -ci -e jardin -e oiseaux -e 'lever du soleil' -e semaine) )) ""
+  check K "PDF impaginato: pagina con sfumatura e scansione tradotte" $(( $(print -r -- "$txt" | sed -n '/^== page 2/,$p' | grep -ci -e giardino -e montagna) >= 2 )) ""
+  check K "PDF impaginato: testo bianco dentro un'immagine scura tradotto" $(( $(print -r -- "$txt" | sed -n '/^== page 4/,$p' | grep -ci giardino) >= 1 )) ""
+  check K "PDF impaginato: una cifra da sola non va al traduttore né resta come testo doppio" $(( $(print -r -- "$txt" | grep -c '2 450') == 0 )) ""
+  toc=$(print -r -- "$txt" | sed -n '/^== page 5/,$p')
+  check K "PDF impaginato: le voci di un indice restano separate" $(( $(print -r -- "$toc" | grep -ci -e giardino -e montagna) >= 2 && $(print -r -- "$toc" | grep -ci 'giardino.*montagna') == 0 )) "$(print -r -- "$toc" | tr '\n' '|' | cut -c1-90)"
+  RONDELLE_PDF_LAYOUT=0 act $W/tra impaginato.pdf -- --run --tools "In italiano" impaginato.pdf
+  check K "PDF solo testo (opzione spenta): esce comunque un PDF tradotto" $(( RC == 0 && ${#${(M)OUTS[1]:#*.pdf}} && $($B/pdftxt "$OUTS[1]" | grep -ci giardino) )) "${OUTS[1]:t}"
   act $W/tra es.txt -- --run --tools "In inglese" es.txt
   check K "spagnolo: rifiutato, nessun file" $(( RC != 0 && ! ${#OUTS} )) "${${LOG##*: }[1,70]}"
   act $W/tra it.txt -- --run --tools "In italiano" it.txt
@@ -538,8 +555,221 @@ if wants K; then
   print -n "non un pdf" > finto.pdf
   act $W/tra finto.pdf -- --run --tools "In inglese" finto.pdf
   check K "PDF finto: errore, nessun file" $(( RC != 0 && ! ${#OUTS} )) "${${LOG##*: }[1,50]}"
+  # K4 — links (layout kept): the text of links to the web, emails, user names and telephone numbers stays as it is, the
+  # annotations are written again; what opens a file, a program or a script is not.
+  for k in normale cicli tante quadri lunghi; do [[ -f link-$k.pdf ]] || python3 -I $LIB/mkpdflinks.py link-$k.pdf $k; done
+  act $W/tra link-normale.pdf -- --run --tools "In italiano" link-normale.pdf
+  txt=$([[ -n $OUTS[1] ]] && $B/pdftxt "$OUTS[1]" | tr '\n' ' ')
+  raw=$([[ -n $OUTS[1] ]] && strings -a "$OUTS[1]")
+  check K "link: testo tradotto, parola sotto il link uguale" $(( RC == 0 && ${#${(M)txt:#*giardino*}} && ${#${(M)txt:#*Portfolio*}} )) "${OUTS[1]:t}"
+  check K "link: email, telefono e nome utente uguali" $(( ${#${(M)txt:#*info@giardino.example*}} && ${#${(M)txt:#*+41 21 555 01 23*}} && ${#${(M)txt:#*@giardino_verde*}} )) ""
+  check K "link: indirizzo su due righe uguale e senza spazi" $(( ${#${(M)${txt// /}:#*https://www.example.com/birds/of/the/garden/in/spring/and/summer-2025/chapter-3/page_12?year=2025*}} )) ""
+  check K "link: annotazioni verso il web e verso una pagina riscritte" $(( ${#${(M)raw:#*\(https://www.example.com/portfolio\)*}} && ${#${(M)raw:#*\(https://www.example.com/birds\)*}} && $(print -r -- "$raw" | grep -c '/Dest ') == 2 )) ""
+  check K "link: script, file, programmi, altri PDF e link nascosti no" $(( ! $(print -r -- "$raw" | grep -ci -e javascript -e canarin -e 'file:' -e /Launch -e /GoToR) )) ""
+  for k in cicli tante quadri lunghi; do
+    t0=$EPOCHREALTIME
+    act $W/tra link-$k.pdf -- --run --tools "In italiano" link-$k.pdf
+    check K "link, $k: tradotto in meno di 20 s" $(( RC == 0 && ${#OUTS} == 1 && EPOCHREALTIME - t0 < 20 && $(strings -a "$OUTS[1]" | grep -c '/Annot ') <= 2000 )) "$(printf '%.1f s' $(( EPOCHREALTIME - t0 )))"
+  done
+  # K5 — one font for each of the document's families (layout kept): the PDF's own, its missing letters made from the
+  # family's other letters, or one installed family for all of it. Never two fonts in a document that has one.
+  for k in famiglia sostituto stili tanti righe sezione fitto parti pezzi tabella griglia accenti numeri cifre mono pesi corsivo; do [[ -f font-$k.pdf ]] || $B/genfont font-$k.pdf $k; done
+  fonts() { strings -a "$1" | grep -o 'BaseFont */[A-Z]*+[A-Za-z0-9-]*' | sed 's/.*+//; s/-Extra//; s/-.*//; s/MS$//' | sort -u | tr '\n' ' ' }
+  act $W/tra font-famiglia.pdf -- --run --tools "In italiano" font-famiglia.pdf
+  f=$([[ -n $OUTS[1] ]] && fonts "$OUTS[1]")
+  txt=$([[ -n $OUTS[1] ]] && $B/pdftxt "$OUTS[1]" | tr '\n' ' ')
+  check K "font: lettere che mancano fatte dalla famiglia, un font solo" $(( RC == 0 && ${#${(M)f:#Xrebuchet }} && $(strings -a "$OUTS[1]" | grep -c 'Extra') )) "$f"
+  check K "font: le lettere fatte si leggono come testo" $(( ${#${(M)txt:#*zione*}} && ${#${(M)txt:#*stazione*}} )) ""
+  for k in sostituto stili; do
+    act $W/tra font-$k.pdf -- --run --tools "In italiano" font-$k.pdf
+    f=$([[ -n $OUTS[1] ]] && fonts "$OUTS[1]")
+    check K "font, $k: una famiglia installata per tutto il documento" $(( RC == 0 && ${#${(M)f:#*Xrebuchet*}} == 0 && ${#${=f}} == 1 )) "$f"
+  done
+  t0=$EPOCHREALTIME
+  act $W/tra font-tanti.pdf -- --run --tools "In italiano" font-tanti.pdf
+  check K "font: 150 famiglie in meno di 30 s" $(( RC == 0 && ${#OUTS} == 1 && EPOCHREALTIME - t0 < 30 )) "$(printf '%.1f s' $(( EPOCHREALTIME - t0 )))"
+  # Two lines of one column in another size and style are two items, whatever the first one's length; a paragraph that
+  # only changes slant stays one.
+  export RONDELLE_LAYOUT_CHECK=1 RONDELLE_LAYOUT_TRACE=1
+  act $W/tra font-righe.pdf -- --run --tools "In italiano" font-righe.pdf
+  rows=$(print -r -- "$LOG" | grep -a '^blocco p0')
+  check K "righe: date e luogo non si uniscono alla riga in corsivo più piccola" $(( RC == 0 && $(print -r -- "$rows" | grep -c '^blocco p0 1r .*The School of') == 1 && $(print -r -- "$rows" | grep -c '^blocco p0 1r .*Thesis') == 1 )) "$(print -r -- "$rows" | grep -E 'School|Thesis' | cut -c1-40 | tr '\n' ' ')"
+  check K "righe: un paragrafo che cambia solo inclinazione resta uno" $(( RC == 0 && $(print -r -- "$rows" | grep -c '^blocco p0 2r .*The people') == 1 )) "$(print -r -- "$rows" | grep -E 'people|Queen' | cut -c1-40 | tr '\n' ' ')"
+  # Texts alike in a section have one size, no hole is left between them, and what is beside them in a box of its own
+  # stays there.
+  act $W/tra font-sezione.pdf -- --run --tools "In italiano" font-sezione.pdf
+  all=$(print -r -- "$LOG" | grep -a '^CHECK-TOTALE')
+  for k in "misura una grandezza per i testi uguali" "vuoto nessun buco" "riquadro niente fuori dal riquadro" "sovrapposto niente sopra altro testo"; do
+    check K "sezione: ${k#* }" $(( RC == 0 && $(print -r -- "$all" | grep -cw "${k%% *}=0") )) "$(print -r -- "$all" | grep -o "${k%% *}=[0-9]*")"
+  done
+  t0=$EPOCHREALTIME
+  act $W/tra font-fitto.pdf -- --run --tools "In italiano" font-fitto.pdf
+  check K "sezione: 300 paragrafi in una pagina in meno di 30 s" $(( RC == 0 && ${#OUTS} == 1 && EPOCHREALTIME - t0 < 30 )) "$(printf '%.1f s' $(( EPOCHREALTIME - t0 )))"
+  # What the translator doesn't keep: capitals, short months, the bold of a label; text left as it was is text, not a
+  # picture of it; a line stays in its column. Each check finds the fault with the rules switched off.
+  act $W/tra font-parti.pdf -- --run --tools "In italiano" font-parti.pdf
+  all=$(print -r -- "$LOG" | grep -a '^CHECK-TOTALE')
+  rcs=$RC
+  txt=$([[ -n $OUTS[1] ]] && $B/pdftxt "$OUTS[1]" | tr '\n' ' ')
+  f=$([[ -n $OUTS[1] ]] && fonts "$OUTS[1]")
+  export RONDELLE_C2D_OFF=1
+  act $W/tra font-parti.pdf -- --run --tools "In italiano" font-parti.pdf
+  unset RONDELLE_C2D_OFF
+  old=$(print -r -- "$LOG" | grep -a '^CHECK-TOTALE')
+  for k in "maiuscole titoli in maiuscolo" "mesi mesi abbreviati" "stile grassetto dell'etichetta" "ritaglio testo rimasto uguale scritto come testo" "colonna righe nella colonna"; do
+    check K "parti: ${k#* } (a regola spenta il controllo lo trova)" $(( rcs == 0 && $(print -r -- "$all" | grep -cw "${k%% *}=0") && ! $(print -r -- "$old" | grep -cw "${k%% *}=0") )) "$(print -r -- "$old" | grep -o "${k%% *}=[0-9]*") -> $(print -r -- "$all" | grep -o "${k%% *}=[0-9]*")"
+  done
+  # (The bars «│» come from another font in the page too: the same fonts as the page's, no other.)
+  check K "parti: niente sopra altro, i font della pagina, il testo si legge" $(( $(print -r -- "$all" | grep -cw "sovrapposto=0") && $(print -r -- "$all" | grep -cw "fontmisto=0") && ${#f} && ${#${(M)f:#$(fonts font-parti.pdf)}} && ${#${(M)txt:#*Marta Bianchi*}} && ${#${(M)txt:#*Debian, Fedora*}} )) "$f"
+  t0=$EPOCHREALTIME
+  act $W/tra font-pezzi.pdf -- --run --tools "In italiano" font-pezzi.pdf
+  check K "parti: 5.400 lettere una in grassetto e una no, in meno di 30 s" $(( RC == 0 && ${#OUTS} == 1 && EPOCHREALTIME - t0 < 30 )) "$(printf '%.1f s' $(( EPOCHREALTIME - t0 )))"
+  # A table's rows, a bibliography with underlined addresses, a formula editor's lines, a formula set as a picture, a label
+  # that gets a line more: each rule, switched off alone, has its fault found.
+  act $W/tra font-tabella.pdf -- --run --tools "In italiano" font-tabella.pdf
+  all=$(print -r -- "$LOG" | grep -a '^CHECK-TOTALE')
+  rcs=$RC
+  still=$(print -r -- "$LOG" | grep -a '^fermo' | grep -c 'example.org\|House\|Garden, page')
+  for k in "rows unito righe di una tabella non unite" "pictures unito una formula immagine non si unisce alla riga" "tall alta le righe con una formula stanno dove sono le lettere" \
+           "cells misura una grandezza per le celle" "follow vuoto ciò che si sposta porta con sé il testo sopra"; do
+    export RONDELLE_C2E_OFF=${k%% *}
+    act $W/tra font-tabella.pdf -- --run --tools "In italiano" font-tabella.pdf
+    old=$(print -r -- "$LOG" | grep -a '^CHECK-TOTALE')
+    c=${${k#* }%% *}
+    check K "tabella: ${${k#* }#* } (a regola spenta il controllo lo trova)" $(( rcs == 0 && RC == 0 && $(print -r -- "$all" | grep -cw "$c=0") && ! $(print -r -- "$old" | grep -cw "$c=0") )) "$(print -r -- "$old" | grep -o "$c=[0-9]*") -> $(print -r -- "$all" | grep -o "$c=[0-9]*")"
+  done
+  export RONDELLE_C2E_OFF=underlines
+  act $W/tra font-tabella.pdf -- --run --tools "In italiano" font-tabella.pdf
+  unset RONDELLE_C2E_OFF
+  old=$(print -r -- "$LOG" | grep -a '^fermo' | grep -c 'example.org\|House\|Garden, page')
+  check K "tabella: un indirizzo sottolineato non ferma la sezione (a regola spenta sì)" $(( rcs == 0 && still == 0 && old > 0 )) "$old -> $still"
+  check K "tabella: niente sopra altro testo o sul disegno, niente fuori dal riquadro" $(( $(print -r -- "$all" | grep -cw "sovrapposto=0") && $(print -r -- "$all" | grep -cw "disegno=0") && $(print -r -- "$all" | grep -cw "riquadro=0") )) "$(print -r -- "$all" | grep -oE '(sovrapposto|disegno|riquadro)=[0-9]*' | tr '\n' ' ')"
+  t0=$EPOCHREALTIME
+  act $W/tra font-griglia.pdf -- --run --tools "In italiano" font-griglia.pdf
+  check K "tabella: 390 celle in una pagina in meno di 30 s" $(( RC == 0 && ${#OUTS} == 1 && EPOCHREALTIME - t0 < 30 )) "$(printf '%.1f s' $(( EPOCHREALTIME - t0 )))"
+  # An English document without accented letters keeps its font, the accents from the installed font most like it; a
+  # font whose glyphs go by number is read. Each rule, switched off alone, has its fault found.
+  act $W/tra font-accenti.pdf -- --run --tools "In italiano" font-accenti.pdf
+  f=$([[ -n $OUTS[1] ]] && fonts "$OUTS[1]"); rcs=$RC
+  txt=$([[ -n $OUTS[1] ]] && $B/pdftxt "$OUTS[1]" | tr '\n' ' ')
+  export RONDELLE_C2F_OFF=accents
+  act $W/tra font-accenti.pdf -- --run --tools "In italiano" font-accenti.pdf
+  old=$([[ -n $OUTS[1] ]] && fonts "$OUTS[1]")
+  check K "accenti: senza lettere accentate il font resta, l'accento dal font più simile (a regola spenta un sostituto)" $(( rcs == 0 && RC == 0 && ${#${(M)f:#Xrebuchet }} && ${#${(M)txt:#*[àèéìòù]*}} && ! ${#${(M)old:#*Xrebuchet*}} )) "$old -> $f"
+  unset RONDELLE_C2F_OFF
+  act $W/tra font-numeri.pdf -- --run --tools "In italiano" font-numeri.pdf
+  all=$(print -r -- "$LOG" | grep -a '^CHECK-TOTALE'); f=$([[ -n $OUTS[1] ]] && fonts "$OUTS[1]"); rcs=$RC
+  export RONDELLE_C2F_OFF=keyed
+  act $W/tra font-numeri.pdf -- --run --tools "In italiano" font-numeri.pdf
+  unset RONDELLE_C2F_OFF
+  old=$(print -r -- "$LOG" | grep -a '^CHECK-TOTALE')
+  check K "numeri: un font con i glifi per numero si legge e resta (a regola spenta «font» lo trova)" $(( rcs == 0 && RC == 0 && $(print -r -- "$all" | grep -cw "font=0") && ! $(print -r -- "$old" | grep -cw "font=0") && ${#${(M)f:#HiroxinoSans }} )) "$(print -r -- "$old" | grep -o "font=[0-9]*") -> $(print -r -- "$all" | grep -o "font=[0-9]*"), $f"
+  # A family that goes to an installed one: its figures left as they are written with it too, a typewriter font goes
+  # to a typewriter font, a weight heavier than any installed one is the nearest lighter one thickened. Each rule,
+  # switched off alone, has its fault found.
+  act $W/tra font-cifre.pdf -- --run --tools "In italiano" font-cifre.pdf
+  txt=$([[ -n $OUTS[1] ]] && $B/pdftxt "$OUTS[1]" | tr '\n' ' '); rcs=$RC
+  export RONDELLE_C2F_OFF=figures
+  act $W/tra font-cifre.pdf -- --run --tools "In italiano" font-cifre.pdf
+  old=$([[ -n $OUTS[1] ]] && $B/pdftxt "$OUTS[1]" | tr '\n' ' ')
+  check K "cifre: un numero lasciato com'è si scrive col sostituto, come testo (a regola spenta è un'immagine)" $(( rcs == 0 && RC == 0 && ${#${(M)txt:#*0123 456 789*}} && ! ${#${(M)old:#*0123 456 789*}} )) ""
+  unset RONDELLE_C2F_OFF
+  act $W/tra font-mono.pdf -- --run --tools "In italiano" font-mono.pdf
+  f=$([[ -n $OUTS[1] ]] && fonts "$OUTS[1]"); rcs=$RC
+  export RONDELLE_C2F_OFF=mono
+  act $W/tra font-mono.pdf -- --run --tools "In italiano" font-mono.pdf
+  old=$([[ -n $OUTS[1] ]] && fonts "$OUTS[1]")
+  check K "mono: un font a larghezza fissa va a uno a larghezza fissa (a regola spenta no)" $(( rcs == 0 && RC == 0 && ${#${(M)f:#(Menlo|CourierNew)*}} && ${#${=f}} == 1 && ! ${#${(M)old:#(Menlo|CourierNew)*}} )) "$old -> $f"
+  unset RONDELLE_C2F_OFF
+  act $W/tra font-pesi.pdf -- --run --tools "In italiano" font-pesi.pdf
+  rows=$(print -r -- "$LOG" | grep -a '^c2-stile'); rcs=$RC
+  export RONDELLE_C2F_OFF=weights
+  act $W/tra font-pesi.pdf -- --run --tools "In italiano" font-pesi.pdf
+  unset RONDELLE_C2F_OFF
+  old=$(print -r -- "$LOG" | grep -a '^c2-stile')
+  check K "pesi: un peso più pesante di quelli installati è il più vicino ingrossato (a regola spenta no)" $(( rcs == 0 && RC == 0 && $(print -r -- "$rows" | grep -c 'tratto') && ! $(print -r -- "$old" | grep -c 'tratto') )) "$(print -r -- "$old" | cut -f3) -> $(print -r -- "$rows" | cut -f3-)"
+  # Two small letters the italic of a font with serifs lacks, which the upright has: slanted from it, the font stays
+  # (C2g; switched off, one installed family for all).
+  act $W/tra font-corsivo.pdf -- --run --tools "In italiano" font-corsivo.pdf
+  f=$([[ -n $OUTS[1] ]] && fonts "$OUTS[1]"); rcs=$RC
+  export RONDELLE_C2G_OFF=slanted
+  act $W/tra font-corsivo.pdf -- --run --tools "In italiano" font-corsivo.pdf
+  unset RONDELLE_C2G_OFF
+  old=$([[ -n $OUTS[1] ]] && fonts "$OUTS[1]")
+  check K "corsivo: lettere che il corsivo non ha prese dal dritto, inclinate, il font resta (a regola spenta un sostituto)" $(( rcs == 0 && RC == 0 && ${#${(M)f:#Xeorgia }} && ! ${#${(M)old:#*Xeorgia*}} )) "$old -> $f"
+  unset RONDELLE_LAYOUT_CHECK RONDELLE_LAYOUT_TRACE
   lst=$($M --list --tools a.pages 2>/dev/null | tr '\n' ' ')
   check K "Pages: «Traduci» sulla ruota (dalla 1.0.8 Pages si legge)" $(( ${#${(M)lst:#*Traduci*}} )) "$lst"
+  # K6 — a PDF in more than one language (C3): each text translated from its own language, what is already in the
+  # target language left as it is, a language the system can't translate left as it is with a word about it.
+  for k in misto colonne tedesco rumeno lingue tante; do [[ -f lingua-$k.pdf ]] || $B/genlang lingua-$k.pdf $k; done
+  flat() { [[ -n $1 ]] && $B/pdftxt "$1" | tr '\n' ' ' | tr -s ' ' }
+  act $W/tra lingua-misto.pdf -- --run --tools "In italiano" lingua-misto.pdf
+  txt=$(flat "$OUTS[1]")
+  check K "lingue: il paragrafo già italiano resta uguale, anche con parole inglesi dentro" $(( RC == 0 && ${#${(M)txt:#*La biblioteca del quartiere apre ogni mattina alle nove*}} && ${#${(M)txt:#*il team ha discusso il budget del progetto*}} )) "${OUTS[1]:t}"
+  check K "lingue: inglese, francese e tedesco tradotti ciascuno dalla sua lingua" $(( ! ${#${(M)txt:#*community garden*}} && ! ${#${(M)txt:#*marché du village*}} && ! ${#${(M)txt:#*Brücke*}} && ${#${(M)txt:#*mercato*}} && ${#${(M)txt:#*ponte*}} )) ""
+  check K "lingue: spagnolo tradotto, oppure lasciato com'era con un avviso" $(( ! ${#${(M)txt:#*El museo de la ciudad*}} || ${#${(M)LOG:#*spagnolo sono rimaste*}} )) ""
+  act $W/tra lingua-colonne.pdf -- --run --tools "In italiano" lingua-colonne.pdf
+  txt=$(flat "$OUTS[1]")
+  check K "lingue: due colonne in due lingue, tradotte tutte e due" $(( RC == 0 && ! ${#${(M)txt:#*community garden*}} && ! ${#${(M)txt:#*marché du village*}} && ${#${(M)txt:#*mercato*}} )) "${OUTS[1]:t}"
+  act $W/tra lingua-tedesco.pdf -- --run --tools "In inglese" lingua-tedesco.pdf
+  txt=$(flat "$OUTS[1]")
+  check K "lingue: un PDF tutto in tedesco si traduce (lingua che macOS conosce)" $(( RC == 0 && ${#${(M)txt:#*bridge*}} && ! ${#${(M)txt:#*Brücke*}} )) "${OUTS[1]:t} ${${LOG##*: }[1,50]}"
+  act $W/tra lingua-rumeno.pdf -- --run --tools "In inglese" lingua-rumeno.pdf
+  txt=$(flat "$OUTS[1]")
+  check K "lingue: rumeno (macOS non lo traduce) lasciato com'era, con un avviso" $(( RC == 0 && $(print -r -- "$txt" | grep -o 'Biblioteca din cartier se deschide' | wc -l) == 2 && ${#${(M)txt:#*library*}} && ${#${(M)LOG:#*rumeno sono rimaste*}} && ${#${(M)LOG:#*non è tra quelle che si possono scaricare*}} )) "${OUTS[1]:t}"
+  RONDELLE_PDF_LAYOUT=0 act $W/tra lingua-misto.pdf -- --run --tools "In italiano" lingua-misto.pdf
+  txt=$(flat "$OUTS[1]")
+  check K "lingue, PDF solo testo: italiano uguale, inglese tradotto" $(( RC == 0 && ${#${(M)txt:#*La biblioteca del quartiere apre ogni mattina*}} && ! ${#${(M)txt:#*community garden*}} )) "${OUTS[1]:t}"
+  for k in lingue tante; do
+    t0=$EPOCHREALTIME
+    act $W/tra lingua-$k.pdf -- --run --tools "In italiano" lingua-$k.pdf
+    check K "lingue, $k: finito in meno di 20 s, senza blocchi" $(( (RC == 0 && ${#OUTS} == 1 || RC == 1 && ! ${#OUTS}) && EPOCHREALTIME - t0 < 20 )) "rc $RC, $(printf '%.1f s' $(( EPOCHREALTIME - t0 )))"
+  done
+  # K7 — which languages (C4): in the app a window asks when more than one language could be translated; without
+  # anybody to ask, all that isn't already in the target language (D4), or what --languages names. The window is drawn
+  # only in the app: here RONDELLE_C4_ANSWER answers it, and the line «scelta-lingue finestra» says it was asked.
+  has() { [[ $2 == *"$1"* ]] }
+  act $W/tra lingua-misto.pdf -- --run --tools "In italiano" lingua-misto.pdf
+  check K "scelta: senza nessuno a cui chiedere nessuna finestra, si traduce tutto (D4)" $(( RC == 0 && ! ${#${(M)LOG:#*scelta-lingue	finestra*}} && ${#${(M)LOG:#*scelta-lingue	nessuno a cui chiedere*}} && ! ${#${(M)$(flat "$OUTS[1]"):#*community garden*}} )) ""
+  RONDELLE_C4_ANSWER=de act $W/tra lingua-misto.pdf -- --run --tools "In italiano" lingua-misto.pdf
+  txt=$(flat "$OUTS[1]"); row=${(M)${(f)LOG}:#scelta-lingue	finestra*}
+  check K "scelta: più lingue da tradurre, la finestra chiede (en, fr, de, es; l'italiano già d'arrivo)" $(( RC == 0 && ${#row} && $(has "en:" "$row" && has "fr:" "$row" && has "de:" "$row" && has "es:" "$row" && has "it:arrivo" "$row" && echo 1 || echo 0) )) "${row[1,110]}"
+  check K "scelta: solo il tedesco, inglese e francese restano come nell'originale" $(( ${#${(M)txt:#*ponte*}} && ! ${#${(M)txt:#*Brücke*}} && ${#${(M)txt:#*The community garden was planted*}} && ${#${(M)txt:#*Le petit marché du village*}} && ${#${(M)txt:#*La biblioteca del quartiere*}} && ! ${#${(M)LOG:#*avviso*}} )) ""
+  act $W/tra lingua-misto.pdf -- --run --tools --languages inglese "In italiano" lingua-misto.pdf
+  txt=$(flat "$OUTS[1]")
+  check K "scelta, --languages inglese: solo l'inglese tradotto, senza finestra" $(( RC == 0 && ${#${(M)LOG:#*scelta-lingue	parametro	en*}} && ! ${#${(M)txt:#*community garden*}} && ${#${(M)txt:#*Le petit marché du village*}} && ${#${(M)txt:#*Brücke*}} )) ""
+  act $W/tra lingua-misto.pdf -- --run --tools --languages "fr, de" "In italiano" lingua-misto.pdf
+  txt=$(flat "$OUTS[1]")
+  check K "scelta, --languages \"fr, de\": francese e tedesco tradotti, inglese no" $(( RC == 0 && ! ${#${(M)txt:#*marché du village*}} && ! ${#${(M)txt:#*Brücke*}} && ${#${(M)txt:#*community garden*}} )) ""
+  RONDELLE_C4_ANSWER=fr act $W/tra lingua-colonne.pdf -- --run --tools "In italiano" lingua-colonne.pdf
+  txt=$(flat "$OUTS[1]")
+  check K "scelta, colonne en | fr: solo il francese, la colonna inglese resta" $(( RC == 0 && ${#${(M)LOG:#*scelta-lingue	finestra*}} && ! ${#${(M)txt:#*marché du village*}} && ${#${(M)txt:#*community garden*}} )) ""
+  RONDELLE_C4_ANSWER=en act $W/tra lingua-tedesco.pdf -- --run --tools "In inglese" lingua-tedesco.pdf
+  check K "scelta: una lingua sola, nessuna finestra, tradotto come prima" $(( RC == 0 && ! ${#${(M)LOG:#*scelta-lingue*}} && ${#${(M)$(flat "$OUTS[1]"):#*bridge*}} )) ""
+  RONDELLE_C4_ANSWER=it act $W/tra lingua-rumeno.pdf -- --run --tools "In inglese" lingua-rumeno.pdf
+  check K "scelta: italiano + rumeno (che macOS non traduce), una sola da tradurre, nessuna finestra" $(( RC == 0 && ! ${#${(M)LOG:#*scelta-lingue	finestra*}} && ${#${(M)LOG:#*scelta-lingue	una sola*}} && ${#${(M)LOG:#*rumeno sono rimaste*}} )) ""
+  act $W/tra lingua-tedesco.pdf -- --run --tools --languages tedesco "In inglese" lingua-tedesco.pdf
+  r1=$RC; t1=$(flat "$OUTS[1]")
+  act $W/tra lingua-tedesco.pdf -- --run --tools --languages francese "In inglese" lingua-tedesco.pdf
+  check K "scelta, --languages su un PDF in una lingua: la sua si traduce, un'altra no (errore, nessun file)" $(( r1 == 0 && ${#${(M)t1:#*bridge*}} && RC == 1 && ! ${#OUTS} && ${#${(M)LOG:#*francese*}} )) "${LOG[1,90]}"
+  act $W/tra lingua-misto.pdf -- --run --tools --languages "tedesco, abcde" "In italiano" lingua-misto.pdf
+  check K "scelta, --languages con una parola che non è una lingua: rifiutato, nessun file" $(( RC == 1 && ! ${#OUTS} && ${#${(M)LOG:#*abcde*non è una lingua*}} )) "${LOG[1,90]}"
+  RONDELLE_C4_ANSWER=annulla act $W/tra lingua-misto.pdf -- --run --tools "In italiano" lingua-misto.pdf
+  check K "scelta: «Annulla» nella finestra, nessun file" $(( RC == 1 && ! ${#OUTS} )) "${LOG[1,90]}"
+  RONDELLE_C4_OFF=1 RONDELLE_C4_ANSWER=de act $W/tra lingua-misto.pdf -- --run --tools --languages de "In italiano" lingua-misto.pdf
+  check K "scelta spenta (RONDELLE_C4_OFF): nessuna finestra, parametro ignorato, tutto tradotto" $(( RC == 0 && ! ${#${(M)LOG:#*scelta-lingue*}} && ! ${#${(M)$(flat "$OUTS[1]"):#*community garden*}} )) ""
+  RONDELLE_PDF_LAYOUT=0 RONDELLE_C4_ANSWER=en act $W/tra lingua-misto.pdf -- --run --tools "In italiano" lingua-misto.pdf
+  txt=$(flat "$OUTS[1]")
+  check K "scelta, PDF solo testo: solo l'inglese, il tedesco resta" $(( RC == 0 && ! ${#${(M)txt:#*community garden*}} && ${#${(M)txt:#*Brücke*}} )) ""
+  act $W/tra lingua-misto.pdf -- --test-shortcuts --languages francese "In italiano" lingua-misto.pdf
+  r1=$LOG
+  act $W/tra lingua-misto.pdf -- --test-shortcuts --languages abcde "In italiano" lingua-misto.pdf
+  check K "scelta, Comandi Rapidi: «Lingue da tradurre» usato senza fermarsi; una parola sbagliata rifiutata" $(( $(has "risultati: lingua-misto (italiano).pdf" "$r1" && has "scelta-lingue	parametro	fr" "$r1" && echo 1 || echo 0) && ${#${(M)LOG:#*rifiutato:*«abcde» non è una lingua*}} )) "${${(M)${(f)r1}:#risultati*}[1,60]} | ${${(M)${(f)LOG}:#rifiutato*}[1,60]}"
+  r=$($M --test-language-choice 2>&1)
+  check K "scelta, la finestra: «tutto» parte selezionato; una casella tolta passa a «solo»; nessuna, «Traduci» spento" $(( ${#${(M)r:#*PASS*}} && ! ${#${(M)r:#*FAIL*}} )) "${r//$'\n'/ }"
+  rm -f $W/scelta*.png(N); $M --show-language-choice $W/scelta.png >/dev/null 2>&1; RONDELLE_APPEARANCE=dark $M --show-language-choice $W/scelta-scuro.png >/dev/null 2>&1
+  check K "scelta: immagine della finestra (chiaro e scuro)" $(( $(wc -c < $W/scelta.png 2>/dev/null || echo 0) > 10000 && $(wc -c < $W/scelta-scuro.png 2>/dev/null || echo 0) > 10000 )) ""
 fi
 
 # MARK: K2 — the language is read from the whole text, not from its first lines
@@ -719,10 +949,11 @@ if wants N; then
   print "\n== N · PDF che si espandono alla lettura del testo"
   mkdir -p $W/pdftext && cd $W/pdftext
   crea() { [[ -f $1.pdf ]] || python3 -I $LIB/mkpdftext.py $1.pdf $2 $3 $4; }
-  # misura SECONDS ARGS: sets PEAK (MB), SECS, MRC, STATE and LAST.
+  # misura SECONDS ARGS: sets PEAK (MB), SECS, MRC, STATE and LAST. SECS are the processor's: on a busy Mac the clock's say
+  # how busy it is. A command still there after SECONDS of the clock is killed (MRC is not 1).
   misura() {
     local t=$1; shift
-    local r=$(python3 -I $LIB/ram.py --timeout $t -- $M "$@" 2>&1)
+    local r=$(python3 -I $LIB/ram.py --cpu --timeout $t -- $M "$@" 2>&1)
     PEAK=${r%% *}; r=${r#* }; SECS=${r%% *}; r=${r#* }; MRC=${r%% *}; r=${r#* }; STATE=${r%% *}; LAST=${r#* }
   }
   float_lt() { python3 -I -c "import sys; sys.exit(0 if float('$1') < $2 else 1)" }
@@ -731,7 +962,7 @@ if wants N; then
   # A refusal: at once, with little memory, and nothing written.
   rifiutato() {   # NAME ACTION…
     local f=$1; shift
-    misura 60 "$@" $f.pdf
+    misura 30 "$@" $f.pdf
     local left=$(uscite)
     check N "$f, ${*[-1]}: rifiuto in < 2 s, < 500 MB, nessun file" $(( $(rifiuto && float_lt $SECS 2 && echo 1 || echo 0) && PEAK < 500 && left == 0 )) "$PEAK MB, $SECS s, ${LAST[1,50]}"
   }
@@ -800,6 +1031,19 @@ for i in range(30): print('Il giardino e molto bello in primavera e gli uccelli 
   misura 60 --test-cancel --tools 1 OCR unapag.pdf
   check N "OCR, Annulla durante l'unica pagina: nessun file" $(( $([[ $LAST == annullata*rimasti:* && $LAST != *ricercabile* ]] && echo 1 || echo 0) )) "$SECS s, ${LAST[1,60]}"
   rm -f -- *ricercabile*(N)
+
+  # «Traduci», which languages (C4): the list of languages is the user's text. Too many words, or one huge word, are
+  # refused at once with a short message; a PDF in 30 languages asks about 8 of them at most and stays fast.
+  [[ -f lingua-lingue.pdf ]] || $B/genlang lingua-lingue.pdf lingue
+  misura 20 --run --tools --languages "$(printf 'tedesco,%.0s' {1..20000})" "In italiano" lingua-lingue.pdf
+  o=(*\(italiano\)*(N))
+  check N "scelta, --languages con 20.000 parole: rifiuto in < 2 s, nessun file" $(( MRC == 1 && ${#${(M)LAST:#*Troppe lingue*}} && $(float_lt $SECS 2 && echo 1 || echo 0) && ! ${#o} )) "$PEAK MB, $SECS s, ${LAST[1,50]}"
+  misura 20 --run --tools --languages "$(printf 'x%.0s' {1..200000})" "In italiano" lingua-lingue.pdf
+  check N "scelta, --languages con una parola di 200.000 lettere: rifiuto breve, nessun file" $(( MRC == 1 && ${#${(M)LAST:#*non è una lingua*}} && ${#LAST} < 300 && $(float_lt $SECS 2 && echo 1 || echo 0) )) "$PEAK MB, $SECS s, ${#LAST} caratteri"
+  out=$(RONDELLE_C4_ANSWER=tutto perl -e 'alarm shift; exec @ARGV' 60 $M --run --tools "In italiano" lingua-lingue.pdf 2>&1); rc=$?
+  row=${(M)${(f)out}:#scelta-lingue	finestra*}; langs=${#${(z)${row#*finestra	}}}
+  check N "scelta, PDF in 30 lingue: la finestra elenca 8 lingue al massimo" $(( (rc == 0 || rc == 1) && ${#row} && langs <= 8 )) "rc $rc, $langs lingue"
+  rm -f -- *\(italiano\)*(N)
 fi
 
 # MARK: O — tools that draw, compressed streams, documents that expand
@@ -1006,6 +1250,27 @@ if wants P; then
   python3 -I $LIB/mkpdftext.py cicl.pdf ciclo 1
   r=$(python3 -I $LIB/ram.py --timeout 20 -- $M --run DOCX cicl.pdf 2>&1); picco=${r%% *}
   check P "Forma che disegna se stessa → DOCX: rifiuto" $(( picco < 500 && $(print -r -- $r | grep -c troppo) )) "${r[1,60]}"
+
+  # «Traduci», only some of a PDF's languages (C4): the parts left out are where they were, in the same font and size,
+  # and still text; the parts translated take their place as before. A part left out is written again as text in the
+  # PDF's font (as a part already in the target language, C3): its box may move by a point or two, not more than 3.
+  vicino() {   # vicino A B: two findpos lines on the same page, in the same font, boxes 3 points apart at most
+    local a=(${=1}) b=(${=2}) k
+    [[ $1 != assente && ${#a} == 6 && ${#b} == 6 && $a[1] == $b[1] && $a[6] == $b[6] ]] || return 1
+    for k in 2 3 4 5; do (( (a[k] - b[k]) <= 3 && (b[k] - a[k]) <= 3 )) || return 1; done
+  }
+  mkdir -p $W/scelta && cd $W/scelta
+  for k in misto colonne; do [[ -f lingua-$k.pdf ]] || $B/genlang lingua-$k.pdf $k; done
+  RONDELLE_C4_ANSWER=de act $W/scelta lingua-misto.pdf -- --run --tools "In italiano" lingua-misto.pdf
+  for s in "The community garden was planted" "Le petit marché du village" "La biblioteca del quartiere"; do
+    a=$($B/findpos lingua-misto.pdf "$s"); b=$([[ -n $OUTS[1] ]] && $B/findpos "$OUTS[1]" "$s")
+    check P "scelta: parte esclusa nello stesso posto e font («${s[1,22]}…»)" $(( RC == 0 && $(vicino "$a" "$b" && echo 1 || echo 0) )) "$a → $b"
+  done
+  check P "scelta: il tedesco scelto è tradotto e al suo posto" $(( $([[ $($B/findpos "$OUTS[1]" "Brücke") == assente ]] && echo 1 || echo 0) && ${#$($B/pdftxt "$OUTS[1]" | grep -c ponte)} )) ""
+  RONDELLE_C4_ANSWER=en act $W/scelta lingua-colonne.pdf -- --run --tools "In italiano" lingua-colonne.pdf
+  a=$($B/findpos lingua-colonne.pdf "Le petit marché du village"); b=$([[ -n $OUTS[1] ]] && $B/findpos "$OUTS[1]" "Le petit marché du village")
+  pg=$([[ -n $OUTS[1] ]] && $B/pdftxt "$OUTS[1]" | grep -c '^== page')
+  check P "scelta, colonne: la colonna francese esclusa resta al suo posto, le pagine restano 2" $(( RC == 0 && $(vicino "$a" "$b" && echo 1 || echo 0) && pg == 2 )) "$a → $b, $pg pagine"
 fi
 
 # MARK: Q — jobs at the same time
@@ -1438,10 +1703,58 @@ print(1 if a == b else 0)" 2>/dev/null)
   done
 fi
 
+if wants W; then
+  print "\n== W · contenitori video (TS, MTS, M2TS, AVI, 3GP) e GIF → MP4"
+  rm -rf $W/w; mkdir -p $W/w && cd $W/w
+  wm() {   # wm SECONDS ARGS: sets PEAK (MB), SECS, MRC and LAST, under the 6 GB watchdog
+    local t=$1; shift
+    local r=$(python3 -I $LIB/ram.py --limit-mb 6000 --timeout $t -- $M "$@" 2>&1)
+    PEAK=${r%% *}; r=${r#* }; SECS=${r%% *}; r=${r#* }; MRC=${r%% *}; r=${r#* }; LAST=${r#* }
+  }
+  wlow() { python3 -I -c "import sys; sys.exit(0 if float('$1') < $2 else 1)" }
+  # what a run left beside the inputs (the inputs are listed in .in)
+  wnew() { local o=(*(N.)); local n=0 f; for f in $o; do grep -qxF -- $f .in || { n=$((n + 1)); rm -f -- $f }; done; print $n }
+  # a result either plays (codec and a frame) or is not there at all
+  wplays() { local o=(*.(mp4|mov|3gp)(N)); local f; for f in $o; do grep -qxF -- $f .in && continue; $B/genvideos probe $f ${1:-avc1} >/dev/null || return 1; done; return 0 }
+  $B/genvideos . >/dev/null
+  $B/genvideos gif-frames 3000 cap.gif; $B/genvideos gif-frames 3001 oltre.gif
+  $B/genvideos gif-big 2048 2048 grande.gif; $B/genvideos gif-big 2049 2048 enorme.gif
+  $B/genvideos avi-lie bugia.avi
+  $B/genvideos avi-frames 3000 lungo.avi
+  head -c $(( $(stat -f %z vavi.avi) / 2 )) vavi.avi > meta.avi
+  head -c $(( $(stat -f %z vts.ts) / 2 )) vts.ts > meta.ts
+  head -c $(( $(stat -f %z vtel.3gp) / 2 )) vtel.3gp > meta.3gp
+  head -c $(( $(stat -f %z anim.gif) / 2 )) anim.gif > meta.gif
+  head -c 1000 vts.ts > corto.ts
+  ls > .in
+  # GIF caps: the cap is accepted and plays, one past it is refused at once, with little memory and nothing written
+  wm 120 --run MP4 cap.gif;   check W "GIF di 3000 fotogrammi (al tetto): MP4 che si apre" $(( MRC == 0 && $(wplays && echo 1 || echo 0) )) "$PEAK MB, $SECS s"; wnew >/dev/null
+  wm 30 --run MP4 oltre.gif;  check W "GIF di 3001 fotogrammi: rifiuto in < 2 s, < 500 MB, nessun file" $(( MRC != 0 && PEAK < 500 && $(wlow $SECS 2 && echo 1 || echo 0) && $(wnew) == 0 )) "$PEAK MB, $SECS s, ${LAST[1,60]}"
+  wm 60 --run MP4 grande.gif; check W "GIF 2048 × 2048 (al tetto): MP4 che si apre" $(( MRC == 0 && $(wplays && echo 1 || echo 0) )) "$PEAK MB, $SECS s"; wnew >/dev/null
+  wm 30 --run MP4 enorme.gif; check W "GIF 2049 × 2048: rifiuto in < 2 s, < 500 MB, nessun file" $(( MRC != 0 && PEAK < 500 && $(wlow $SECS 2 && echo 1 || echo 0) && $(wnew) == 0 )) "$PEAK MB, $SECS s, ${LAST[1,60]}"
+  # An AVI whose headers say 2^32 − 1 frames of 2^31 − 1 × 2^31 − 1 pixels (the data hold 5 small frames)
+  for t in MP4 3GP GIF; do
+    wm 30 --run $t bugia.avi
+    check W "AVI che mente (2^32−1 fotogrammi, 2^31−1 px) → $t: < 2 s, < 500 MB, niente di rotto" $(( PEAK < 500 && $(wlow $SECS 2 && echo 1 || echo 0) && $(wplays && echo 1 || echo 0) )) "rc $MRC, $PEAK MB, $SECS s, ${LAST[1,60]}"; wnew >/dev/null
+  done
+  # Files cut in half (and a TS of 1000 bytes): refused, or a shorter video that plays; never a half-made file
+  for f in meta.avi meta.ts meta.3gp corto.ts; do
+    wm 30 --run MP4 $f
+    check W "$f (troncato) → MP4: < 2 s, < 500 MB, rifiuto o video che si apre" $(( PEAK < 500 && $(wlow $SECS 2 && echo 1 || echo 0) && $(wplays && echo 1 || echo 0) )) "rc $MRC, $PEAK MB, $SECS s, ${LAST[1,60]}"; wnew >/dev/null
+  done
+  wm 30 --run MP4 meta.gif
+  check W "meta.gif (troncata) → MP4: < 2 s, < 500 MB, rifiuto o video che si apre" $(( PEAK < 500 && $(wlow $SECS 2 && echo 1 || echo 0) && $(wplays && echo 1 || echo 0) )) "rc $MRC, $PEAK MB, $SECS s, ${LAST[1,60]}"; wnew >/dev/null
+  # «Annulla»: stops in under 1 s and leaves nothing behind
+  for a in "MP4 cap.gif" "3GP lungo.avi" "ProRes lungo.avi"; do
+    wm 60 --test-cancel 0.3 ${=a}
+    check W "Annulla a 0,3 s, ${a}: < 1 s, nessun file" $(( $([[ $LAST == annullata* && ${${LAST##*rimasti:}// /} == "" ]] && wlow $SECS 1.5 && echo 1 || echo 0) && $(wnew) == 0 )) "$SECS s, ${LAST[1,70]}"
+  done
+fi
+
 # MARK: summary
 
 print "\n== Riepilogo"
-for s in A B C D E F G H I J K L M N O P Q R S T U V; do
+for s in A B C D E F G H I J K L M N O P Q R S T U V W; do
   local p=$(awk -F'\t' -v s=$s '$1==s && $2=="PASS"' $RES | wc -l | tr -d ' ') f=$(awk -F'\t' -v s=$s '$1==s && $2=="FAIL"' $RES | wc -l | tr -d ' ')
   (( p + f )) && printf "%s  %4d PASS  %3d FAIL\n" $s $p $f
 done
