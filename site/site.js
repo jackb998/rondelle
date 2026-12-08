@@ -22,7 +22,7 @@ en: {
  fm_h:"What you can transform", fm_s:"Supported files", fm_c:"Convert to (⇧)", fm_t:"Tools (⌥⇧)",
  tab_img:"Images", tab_pdf:"PDF", tab_vid:"Video", tab_aud:"Audio", tab_doc:"Documents", tab_xls:"Spreadsheets", tab_pres:"Presentations", tab_sub:"Subtitles", tab_arc:"Archives",
  t_img:"Compress · target file size · 50% or pixel sizes · rotate · mirror · remove background (macOS 14+) · text with OCR · QR codes · strip metadata · edit (light and colour, crop, draw, arrows, text, cover) · lay out 2 or more photos · animated GIF → MP4 · PDF · ZIP, also protected",
- t_pdf:"Compress · target file size · merge · organize pages · split · OCR (searchable PDF) · password and unlock · page numbers · watermark",
+ t_pdf:"Compress · target file size · merge · organize pages, also into several PDFs · split, into parts · extract pages · translate, choosing the languages · OCR (searchable PDF) · password and unlock · page numbers · watermark",
  t_vid:"Trim · 1080p · 720p · target file size · HEVC · 2× / 0.5× speed · join · snapshot · mute · audio only · strip metadata · subtitles from speech (macOS 26+)",
  t_aud:"Trim · normalize · mono · compress · strip metadata · subtitles from speech (macOS 26+) · ZIP",
  t_doc:"Translate into Italian, English and French (macOS 15+) · ZIP",
@@ -106,7 +106,7 @@ it: {
  fm_h:"Cosa puoi trasformare", fm_s:"File supportati", fm_c:"Converti in (⇧)", fm_t:"Strumenti (⌥⇧)",
  tab_img:"Immagini", tab_pdf:"PDF", tab_vid:"Video", tab_aud:"Audio", tab_doc:"Documenti", tab_xls:"Fogli di calcolo", tab_pres:"Presentazioni", tab_sub:"Sottotitoli", tab_arc:"Archivi",
  t_img:"Comprimi · peso target · 50% o misure in pixel · ruota · specchia · rimuovi sfondo (macOS 14+) · testo con OCR · codici QR · togli metadati · modifica (luce e colore, ritaglio, disegno, frecce, testo, copri) · impagina 2 o più foto · GIF animata → MP4 · PDF · ZIP, anche protetto",
- t_pdf:"Comprimi · peso target · unisci · organizza le pagine · dividi · OCR (PDF ricercabile) · password e sblocco · numeri di pagina · filigrana",
+ t_pdf:"Comprimi · peso target · unisci · organizza le pagine, anche in più PDF · dividi, anche in parti · estrai pagine · traduci, scegliendo le lingue · OCR (PDF ricercabile) · password e sblocco · numeri di pagina · filigrana",
  t_vid:"Taglia · 1080p · 720p · peso target · HEVC · velocità 2× / 0,5× · unisci · fotogramma · muto · solo audio · togli metadati · sottotitoli dalla voce (macOS 26+)",
  t_aud:"Taglia · normalizza · mono · comprimi · togli metadati · sottotitoli dalla voce (macOS 26+) · ZIP",
  t_doc:"Traduci in italiano, inglese e francese (macOS 15+) · ZIP",
@@ -189,7 +189,7 @@ fr: { /* TODO: to be reviewed by a native speaker; the site addresses the reader
  fm_h:"Ce que vous pouvez transformer", fm_s:"Fichiers pris en charge", fm_c:"Convertir en (⇧)", fm_t:"Outils (⌥⇧)",
  tab_img:"Images", tab_pdf:"PDF", tab_vid:"Vidéo", tab_aud:"Audio", tab_doc:"Documents", tab_xls:"Tableurs", tab_pres:"Présentations", tab_sub:"Sous-titres", tab_arc:"Archives",
  t_img:"Compresser · poids cible · 50 % ou tailles en pixels · pivoter · miroir · supprimer l’arrière-plan (macOS 14+) · texte par OCR · codes QR · retirer les métadonnées · modifier (lumière et couleur, recadrage, dessin, flèches, texte, masquer) · mettre en page 2 photos ou plus · GIF animé → MP4 · PDF · ZIP, même protégé",
- t_pdf:"Compresser · poids cible · fusionner · organiser les pages · diviser · OCR (PDF interrogeable) · mot de passe et déverrouillage · numéros de page · filigrane",
+ t_pdf:"Compresser · poids cible · fusionner · organiser les pages, aussi en plusieurs PDF · diviser, aussi en parties · extraire des pages · traduire, en choisissant les langues · OCR (PDF interrogeable) · mot de passe et déverrouillage · numéros de page · filigrane",
  t_vid:"Couper · 1080p · 720p · poids cible · HEVC · vitesse 2× / 0,5× · assembler · image fixe · muet · audio seul · retirer les métadonnées · sous-titres depuis la voix (macOS 26+)",
  t_aud:"Couper · normaliser · mono · compresser · retirer les métadonnées · sous-titres depuis la voix (macOS 26+) · ZIP",
  t_doc:"Traduire en italien, anglais et français (macOS 15+) · ZIP",
@@ -268,7 +268,7 @@ const LAB = {compress:["Compress","Comprimi","Compresser"],half:["50%","50%","50
  merge:["Merge","Unisci","Fusionner"],split:["Split","Dividi","Diviser"],password:["Password","Password","Mot de passe"],watermark:["Watermark","Filigrana","Filigrane"],
  trim:["Trim","Taglia","Couper"],p1080:["1080p","1080p","1080p"],p720:["720p","720p","720p"],speed2:["2× speed","Velocità 2×","Vitesse 2×"],mute:["Mute","Muto","Muet"],audioonly:["Audio only","Solo audio","Audio seul"],
  normalize:["Normalize","Normalizza","Normaliser"],mono:["Mono","Mono","Mono"],channels:["Channels","Canali","Canaux"],bleep:["Bleep","Bleep","Bip"],visualizer:["Visualizer","Visualizzatore","Visualiseur"],float:["Float","Float","Flottant"],nometa:["No metadata","Senza metadati","Sans méta"],zip:["ZIP","ZIP","ZIP"],translate:["Translate","Traduci","Traduire"],
- extract:["Extract","Estrai","Extraire"],unlockx:["Unlock","Sblocca","Débloquer"],zipprot:["Protected ZIP","ZIP protetto","ZIP protégé"],
+ extract:["Extract","Estrai","Extraire"],extractp:["Extract pages","Estrai pagine","Extraire des pages"],parts:["Split into parts","Dividi in parti","Diviser en parties"],organize:["Organize","Organizza","Organiser"],unlockx:["Unlock","Sblocca","Débloquer"],zipprot:["Protected ZIP","ZIP protetto","ZIP protégé"],
  airdrop:["AirDrop","AirDrop","AirDrop"],messages:["Messages","Messaggi","Messages"],mail:["Mail","Mail","Mail"],telegram:["Telegram","Telegram","Telegram"],whatsapp:["WhatsApp","WhatsApp","WhatsApp"],copy:["Copy","Copia","Copier"]};
 const C = {
 en:{ct_h:"Report a problem or share an idea", ct_l:"Found a problem, or have an idea? Write it here. It is read by a person.",
@@ -286,7 +286,7 @@ fr:{ct_h:"Signalez un problème ou partagez une idée", ct_l:"Un problème, une 
  ct_note:"Rien n’est envoyé tant que vous n’appuyez pas sur Envoyer. Le formulaire passe par formdall.de, qui conserve les messages 14 jours. Si vous ajoutez un e-mail, vous recevez une confirmation automatique. Rien n’est conservé dans votre navigateur.", ct_ok:"Envoyé. Merci !", ct_wait:"Envoi en cours…",
  ct_bad:"Vérifiez le message (il ne peut pas être vide) et l’adresse e-mail.", ct_busy:"Trop de messages en ce moment. Réessayez plus tard.", ct_err:"Ça n’est pas parti. Réessayez, ou ouvrez un ticket sur GitHub.", ct_cap:"Cochez la case « I’m not a robot », attendez la fin de la vérification, puis appuyez de nouveau sur Envoyer.",
  ct_gh:"Vous préférez GitHub ? <a href='https://github.com/jackb998/rondelle/issues' rel='noopener'>Ouvrez un ticket</a>. Les tickets sont publics, donc d’autres voient aussi la réponse. Vous pouvez quand même utiliser le formulaire ci-dessous."}};
-const TOOLS = {img:["compress","half","rotate","mirror","ocr","edit"],pdf:["compress","merge","split","ocr","password","watermark"],vid:["trim","p1080","p720","speed2","mute","bleep","audioonly"],
+const TOOLS = {img:["compress","half","rotate","mirror","ocr","edit"],pdf:["compress","merge","split","parts","extractp","organize","ocr","password","watermark"],vid:["trim","p1080","p720","speed2","mute","bleep","audioonly"],
  aud:["trim","normalize","channels","bleep","visualizer","compress","nometa","zip"],doc:["translate","zip"],xls:["zip"],pres:["nometa","zip"],sub:["translate","zip"],arc:["extract","unlockx","zipprot"]};
 const SHARE = ["airdrop","messages","mail","telegram","whatsapp","float","copy"];
 const KIND = {heic:"img",jpg:"img",png:"img",webp:"img",tiff:"img",gif:"img",bmp:"img",ico:"img",icns:"img",pdf:"pdf",mp4:"vid",mov:"vid",m4v:"vid","3gp":"vid",ts:"vid",mts:"vid",m2ts:"vid",avi:"vid",m4a:"aud",wav:"aud",aiff:"aud",flac:"aud",mp3:"aud",
