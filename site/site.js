@@ -81,7 +81,8 @@ su_p1:"Rondelle is a small project. It costs nothing to use. The people who make
 su_p2:"If you like Rondelle, you can buy the people who make it a coffee. It pays for development time.",
 su_p3:"You don't have to. Nothing is locked: the app is the same either way.",
 su_btn:"Buy us a coffee",
-su_note:"The button opens Buy Me a Coffee in a new tab. The round button in the corner of this page comes from their servers, and only on this page.",
+su_note:"The button opens Buy Me a Coffee in a new tab. The round coffee button in the corner is not loaded unless you ask for it here: only then does it come from their servers.",
+su_wbtn:"Show the round coffee button",
 
 },
 it: {
@@ -164,7 +165,8 @@ su_p1:"Rondelle è un piccolo progetto. Usarla non costa nulla. Chi la fa paga i
 su_p2:"Se ti piace Rondelle, puoi offrire un caffè a chi la fa. Serve a pagare il tempo di sviluppo.",
 su_p3:"Non sei obbligato. Nulla è bloccato: l’app è la stessa in ogni caso.",
 su_btn:"Offrici un caffè",
-su_note:"Il pulsante apre Buy Me a Coffee in una nuova scheda. Il pulsante rotondo nell’angolo di questa pagina viene dai loro server, e solo in questa pagina.",
+su_note:"Il pulsante apre Buy Me a Coffee in una nuova scheda. Il pulsante rotondo nell’angolo non viene caricato se non lo chiedi qui: solo allora arriva dai loro server.",
+su_wbtn:"Mostra il pulsante rotondo del caffè",
 
 },
 fr: { /* TODO: to be reviewed by a native speaker; the site addresses the reader with «vous» */
@@ -247,7 +249,8 @@ su_p1:"Rondelle est un petit projet. L’utiliser ne coûte rien. Celles et ceux
 su_p2:"Si Rondelle vous plaît, vous pouvez offrir un café à celles et ceux qui la font. Cela paie le temps de développement.",
 su_p3:"Rien ne vous y oblige. Rien n’est verrouillé : l’app est la même dans tous les cas.",
 su_btn:"Offrez-nous un café",
-su_note:"Le bouton ouvre Buy Me a Coffee dans un nouvel onglet. Le bouton rond dans le coin de cette page vient de leurs serveurs, et seulement sur cette page.",
+su_note:"Le bouton ouvre Buy Me a Coffee dans un nouvel onglet. Le bouton rond dans le coin n’est pas chargé tant que vous ne le demandez pas ici : c’est alors seulement qu’il vient de leurs serveurs.",
+su_wbtn:"Afficher le bouton rond du café",
 
 }};
 
@@ -473,10 +476,21 @@ if(cf){
 render();
 /* ?demo=<kind>: only a button that exists is clicked; the value is compared, never put in a selector */
 if(q.get("demo")) [...document.querySelectorAll("#pick button")].find(b=>b.dataset.k===q.get("demo"))?.click();
-/* version and date come from the latest GitHub release, never typed by hand */
+/* version and date come from latest.json on this site (same origin, written with each release), so visitors never contact GitHub just to load a page */
 const v = document.getElementById("ver");
-if (v) fetch("https://api.github.com/repos/jackb998/rondelle/releases/latest").then(r => r.ok ? r.json() : Promise.reject())
+if (v) fetch("latest.json").then(r => r.ok ? r.json() : Promise.reject())
   .then(j => { v.textContent = " · " + j.tag_name + " · " + new Date(j.published_at).toLocaleDateString(lang); }).catch(() => {});
+
+/* Buy Me a Coffee round button: nothing is requested from their servers until this click */
+const bmc = document.getElementById("bmc");
+if (bmc) bmc.addEventListener("click", () => {
+  const w = document.createElement("script");
+  w.src = "https://cdnjs.buymeacoffee.com/1.0.0/widget.prod.min.js";
+  w.setAttribute("data-name", "BMC-Widget"); w.setAttribute("data-cfasync", "false");
+  Object.entries({id:"jackb998",description:"Support me on Buy me a coffee!",message:"",color:"#5F7FFF",position:"Right",x_margin:"18",y_margin:"18"}).forEach(([k,x]) => w.setAttribute("data-"+k, x));
+  w.onload = () => window.dispatchEvent(new Event("DOMContentLoaded"));
+  document.body.appendChild(w); bmc.hidden = true;
+});
 
 /* motion: reveal on scroll, quiet hero fade, nav border. All skipped under reduced motion. */
 (function(){
